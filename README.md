@@ -28,6 +28,8 @@ This repo holds the skills. Agents that use them come later, demonstrated on rea
 | [scor-order-entry](skills/scor-order-entry) | SCOR: Order | Turns a customer order email into a checked sales order | O1–O9 |
 | [bian-customer-case](skills/bian-customer-case) | BIAN: Customer Case Management | Triages a bank customer complaint: category, escalation, legal deadline | C1–C7 |
 
+Coming next, one a week: three-way match (SCOR Source), payment order repair (BIAN), returns triage (SCOR Return), shipping delays (SCOR Fulfill), and more. See [STATUS.md](STATUS.md).
+
 ## Try it
 
 Copy a skill folder into your agent's skills folder (for Claude Code: `.claude/skills/`), then give the agent a message from `evals/cases.jsonl`.
