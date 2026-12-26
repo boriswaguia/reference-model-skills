@@ -6,11 +6,11 @@ Skills that teach AI agents the core processes of a business, built on industry 
 
 Most open-source AI agents cover code, marketing and customer support. The core of the value chain (orders, procurement, stock, shipping, banking operations) is mostly empty. Those processes have strict rules, and a mistake costs real money.
 
-Industry reference models already describe that work precisely. These skills turn them into something any AI agent can use.
+Industry reference models already map that work: its processes, service domains and metrics. These skills build on that map and add the checks an AI agent needs to do the work.
 
 ## Skills first, then agents
 
-- **A skill** packages the know-how: the procedure, the rules, scripts for anything that must be exact, and test cases. Skills follow the open [Agent Skills](https://agentskills.io) format, so they work with Claude, Codex, GitHub Copilot, Cursor, Gemini CLI and other agents that support it.
+- **A skill** packages the know-how: the procedure, the rules, scripts for anything that must be exact, and test cases. Skills follow the open [Agent Skills](https://agentskills.io) format, so any agent that supports that format can load them.
 - **An agent** puts skills to work on real data, adding tools (databases, email, APIs), permissions, an audit trail and a named owner.
 
 This repo holds the skills. Agents that use them come later, demonstrated on real data.
@@ -25,8 +25,8 @@ This repo holds the skills. Agents that use them come later, demonstrated on rea
 
 | Skill | Reference model | What it does | Rules |
 |---|---|---|---|
-| [scor-order-entry](skills/scor-order-entry) | SCOR: Order | Turns a customer order email into a checked sales order | O1–O9 |
-| [bian-customer-case](skills/bian-customer-case) | BIAN: Customer Case Management | Triages a bank customer complaint: category, escalation, legal deadline | C1–C7 |
+| [scor-order-entry](skills/scor-order-entry) | SCOR 14.0: O2.2 Receive, Enter, and Validate Order | Turns a customer order email into a checked sales order | O1–O9 |
+| [bian-customer-case](skills/bian-customer-case) | BIAN 14.0: Customer Case | Triages a bank customer complaint: category, escalation, legal deadline | C1–C7 |
 
 Coming next, one a week: three-way match (SCOR Source), payment order repair (BIAN), returns triage (SCOR Return), shipping delays (SCOR Fulfill), and more. See [STATUS.md](STATUS.md).
 
@@ -46,8 +46,9 @@ To score an agent, save its extractions as JSONL (`{"id": ..., "order": {...}}` 
 ## Status and caveats
 
 - Early work, built in public: one skill at a time.
-- Process and service domain names are summarized from memory. Check them against the official sources: [BIAN](https://bian.org) and ASCM's [SCOR Digital Standard](https://www.ascm.org). This repo does not copy BIAN or ASCM material.
-- Legal deadlines (PSD2, GDPR) are examples. Check them against current law and your own policy before any production use.
+- Claims about a reference model are meant to be traceable: each skill's `reference/` file lists the official source, the version (BIAN 14.0, SCOR 14.0) and the date it was checked, says which claims were tested by a program against the source and which were only read once, and marks what could not be verified. This repo uses names, codes and short quotes; it does not copy BIAN or ASCM material.
+- The reference models define processes, service domains and metrics. The rules in each skill (O1–O9, C1–C7) and the APIs in `spec/` are this project's own design.
+- Legal deadlines (PSD2, GDPR) are quoted with their sources in the BIAN skill's `reference/` file, together with the known gaps between the legal texts and what the script computes. Check them against current law and your own policy before any production use.
 - Sample data is fictional.
 
 ## License

@@ -28,7 +28,7 @@ sys.path.insert(0, str(HERE.parent / "scripts"))
 from validate_order import validate  # noqa: E402
 
 CASES = HERE / "cases.jsonl"
-MASTER = HERE.parent / "examples" / "master_data.json"
+REFERENCE = HERE.parent / "examples" / "reference_data.json"
 FIELDS = ("customer_id", "currency", "requested_date")
 
 
@@ -37,8 +37,8 @@ def load_jsonl(path: Path) -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def outcome(order: dict, master: dict, today: str) -> tuple[str, list[str]]:
-    result = validate(order, master, date.fromisoformat(today))
+def outcome(order: dict, reference: dict, today: str) -> tuple[str, list[str]]:
+    result = validate(order, reference, date.fromisoformat(today))
     return result["status"], sorted({i["rule"] for i in result["issues"]})
 
 
@@ -46,18 +46,23 @@ def normalize_lines(order: dict) -> list[tuple]:
     return sorted((l.get("sku"), l.get("qty"), l.get("unit_price")) for l in order.get("lines") or [])
 
 
-def check_validator(cases: list[dict], master: dict) -> int:
+def check_validator(cases: list[dict], reference: dict) -> int:
     failures = 0
     for case in cases:
-        status, rules = outcome(case["expected_order"], master, case["today"])
+        result = validate(case["expected_order"], reference, date.fromisoformat(case["today"]))
+        status, rules = result["status"], sorted({i["rule"] for i in result["issues"]})
         ok = status == case["expected_status"] and rules == sorted(case["expected_rules"])
+        total = ""
+        if "expected_total" in case:  # rule O9: totals come from catalog prices
+            ok = ok and result["total"] == case["expected_total"]
+            total = f" total={result['total']}"
         failures += not ok
-        print(f"{'PASS' if ok else 'FAIL'} {case['id']}: status={status} rules={rules}")
+        print(f"{'PASS' if ok else 'FAIL'} {case['id']}: status={status} rules={rules}{total}")
     print(f"\nValidator: {len(cases) - failures}/{len(cases)} cases pass")
     return 1 if failures else 0
 
 
-def check_agent(cases: list[dict], master: dict, outputs_path: Path) -> int:
+def check_agent(cases: list[dict], reference: dict, outputs_path: Path) -> int:
     outputs = {o["id"]: o["order"] for o in load_jsonl(outputs_path)}
     field_hits = {f: 0 for f in FIELDS}
     lines_hits = outcome_hits = 0
@@ -73,7 +78,7 @@ def check_agent(cases: list[dict], master: dict, outputs_path: Path) -> int:
             field_hits[f] += f not in wrong
         lines_ok = normalize_lines(got) == normalize_lines(exp)
         lines_hits += lines_ok
-        status, rules = outcome(got, master, case["today"])
+        status, rules = outcome(got, reference, case["today"])
         outcome_ok = status == case["expected_status"] and rules == sorted(case["expected_rules"])
         outcome_hits += outcome_ok
         detail = [*wrong, *([] if lines_ok else ["lines"])]
@@ -98,10 +103,10 @@ def main() -> int:
     args = parser.parse_args()
 
     cases = load_jsonl(CASES)
-    master = json.loads(MASTER.read_text(encoding="utf-8"))
+    reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
     if args.check_validator:
-        return check_validator(cases, master)
-    return check_agent(cases, master, args.outputs)
+        return check_validator(cases, reference)
+    return check_agent(cases, reference, args.outputs)
 
 
 if __name__ == "__main__":
