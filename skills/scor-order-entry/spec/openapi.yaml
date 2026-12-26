@@ -1,0 +1,283 @@
+openapi: 3.1.0
+info:
+  title: SCOR Order Validation API
+  version: 0.1.0
+  description: |
+    Backend contract for the `scor-order-entry` skill. It exposes the same
+    checks and totals as `scripts/validate_order.py` (rules O1 to O9).
+
+    Differences from the script:
+    - Reference data (customers, catalog, stock) is held by the server. The
+      caller sends only the order.
+    - `today` is optional. The server uses its own date unless one is given.
+
+    This API only checks an order. It never creates one.
+
+    Relation to SCOR: this API is this project's own design. SCOR defines the
+    process element it supports (O2.2 Receive, Enter, and Validate Order)
+    and links metrics and skills to it, but defines no API and states none
+    of the rules. Sources are listed in
+    `reference/scor-order.md`.
+servers:
+  - url: https://api.example.com/v1
+    description: Placeholder. Replace with the company's deployment.
+security:
+  - bearerAuth: []
+tags:
+  - name: orders
+  - name: customers
+paths:
+  /orders/validate:
+    post:
+      tags: [orders]
+      operationId: validateOrder
+      summary: Check an extracted order against the business rules and compute its totals
+      description: |
+        Read-only and deterministic: the same order, reference data and date
+        give the same result. A rule that fails is reported in `issues` with
+        status `needs_review`; it is not an HTTP error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateOrderRequest'
+            example:
+              order:
+                customer_id: C-1001
+                currency: EUR
+                requested_date: '2027-01-15'
+                lines:
+                  - sku: BOLT-M8
+                    qty: 200
+                    unit_price: 0.12
+      responses:
+        '200':
+          description: The order was checked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResult'
+              examples:
+                ok:
+                  value:
+                    status: ok
+                    issues: []
+                    lines:
+                      - line: 1
+                        sku: BOLT-M8
+                        qty: 200
+                        unit_price: '0.12'
+                        line_total: '24.00'
+                    total: '24.00'
+                    currency: EUR
+                needsReview:
+                  value:
+                    status: needs_review
+                    issues:
+                      - rule: O6
+                        message: Only 120 of 500 WASH-M8 in stock
+                        line: 1
+                    lines:
+                      - line: 1
+                        sku: WASH-M8
+                        qty: 500
+                        unit_price: '0.03'
+                        line_total: '15.00'
+                    total: '15.00'
+                    currency: EUR
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /customers:
+    get:
+      tags: [customers]
+      operationId: findCustomers
+      summary: Find a customer ID from the sender's email domain or the company name
+      description: |
+        Used in the extraction step to fill `customer_id`. Give at least one
+        filter. If the result is empty or has more than one match, the caller
+        must set `customer_id` to `null`, never pick one.
+      parameters:
+        - name: email_domain
+          in: query
+          description: Exact match on the sender's email domain
+          schema:
+            type: string
+          example: muster-mb.example
+        - name: name
+          in: query
+          description: Case-insensitive match on part of the company name
+          schema:
+            type: string
+            minLength: 3
+      responses:
+        '200':
+          description: Matching customers, at most 10
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customers]
+                properties:
+                  customers:
+                    type: array
+                    maxItems: 10
+                    items:
+                      $ref: '#/components/schemas/Customer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Short-lived access token issued by the company's identity provider.
+        Required scopes: `orders:validate` for `/orders/validate`,
+        `customers:read` for `/customers`.
+  responses:
+    BadRequest:
+      description: The body or the parameters are not in the expected shape
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: The token is missing, expired or invalid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: The token does not carry the required scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    ValidateOrderRequest:
+      type: object
+      required: [order]
+      additionalProperties: false
+      properties:
+        order:
+          $ref: '#/components/schemas/Order'
+        today:
+          type: string
+          format: date
+          description: Date used for rule O8. Defaults to the server's date. Give it to make a result repeatable.
+    Order:
+      type: object
+      description: |
+        The order as extracted. Fields the extraction could not read are
+        `null`; the rules report them, so they are valid input.
+      required: [customer_id, lines]
+      properties:
+        customer_id:
+          type: [string, 'null']
+        currency:
+          type: [string, 'null']
+          description: ISO 4217 code
+        requested_date:
+          type: [string, 'null']
+          description: ISO date. An invalid date is reported under rule O8.
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderLine'
+    OrderLine:
+      type: object
+      properties:
+        sku:
+          type: [string, 'null']
+        qty:
+          type: [number, 'null']
+          description: Send a JSON integer (200, not 200.0). Anything other than a whole number above 0 is reported under rule O4.
+        unit_price:
+          type: [number, 'null']
+          description: Only when the customer states a price. Compared with the catalog price (rule O5); never used for totals.
+    ValidationResult:
+      type: object
+      required: [status, issues, lines, total, currency]
+      properties:
+        status:
+          type: string
+          enum: [ok, needs_review]
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/Issue'
+        lines:
+          type: array
+          description: Lines the server could price, from catalog prices (rule O9)
+          items:
+            $ref: '#/components/schemas/ComputedLine'
+        total:
+          $ref: '#/components/schemas/Amount'
+        currency:
+          type: [string, 'null']
+          description: The customer's currency, or the order's if the customer is unknown
+    Issue:
+      type: object
+      required: [rule, message]
+      properties:
+        rule:
+          type: string
+          enum: [O1, O2, O3, O4, O5, O6, O7, O8]
+        message:
+          type: string
+        line:
+          type: integer
+          minimum: 1
+          description: Order line number, for line-level rules
+    ComputedLine:
+      type: object
+      required: [line, sku, qty, unit_price, line_total]
+      properties:
+        line:
+          type: integer
+          minimum: 1
+        sku:
+          type: string
+        qty:
+          type: integer
+          minimum: 1
+        unit_price:
+          $ref: '#/components/schemas/Amount'
+        line_total:
+          $ref: '#/components/schemas/Amount'
+    Amount:
+      type: string
+      pattern: '^\d+\.\d{2}$'
+      description: Decimal amount as a string, to avoid floating-point rounding
+      example: '24.00'
+    Customer:
+      type: object
+      required: [customer_id, name, currency]
+      properties:
+        customer_id:
+          type: string
+        name:
+          type: string
+        email_domain:
+          type: string
+        currency:
+          type: string
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Short machine-readable code
+          example: invalid_request
+        message:
+          type: string

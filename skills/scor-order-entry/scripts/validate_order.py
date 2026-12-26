@@ -1,9 +1,9 @@
-"""Validate an extracted sales order against master data (SCOR Order).
+"""Validate an extracted sales order against reference data (SCOR Order).
 
 Deterministic: same input, same output. Standard library only.
 
 Usage:
-    python validate_order.py order.json --master master_data.json --today 2027-01-04
+    python validate_order.py order.json --reference reference_data.json --today 2027-01-04
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def money(value) -> Decimal:
     return Decimal(str(value)).quantize(Decimal("0.01"))
 
 
-def validate(order: dict, master: dict, today: date) -> dict:
+def validate(order: dict, reference: dict, today: date) -> dict:
     issues: list[dict] = []
 
     def issue(rule: str, message: str, line: int | None = None) -> None:
@@ -28,9 +28,9 @@ def validate(order: dict, master: dict, today: date) -> dict:
             entry["line"] = line
         issues.append(entry)
 
-    customers = master.get("customers", {})
-    catalog = master.get("catalog", {})
-    stock = master.get("stock", {})
+    customers = reference.get("customers", {})
+    catalog = reference.get("catalog", {})
+    stock = reference.get("stock", {})
 
     customer_id = order.get("customer_id")
     customer = customers.get(customer_id) if customer_id else None
@@ -96,16 +96,16 @@ def validate(order: dict, master: dict, today: date) -> dict:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("order")
-    parser.add_argument("--master", required=True)
+    parser.add_argument("--reference", required=True)
     parser.add_argument("--today", required=True, help="ISO date, passed in so results are repeatable")
     args = parser.parse_args(argv)
 
     with open(args.order, encoding="utf-8") as f:
         order = json.load(f)
-    with open(args.master, encoding="utf-8") as f:
-        master = json.load(f)
+    with open(args.reference, encoding="utf-8") as f:
+        reference = json.load(f)
 
-    result = validate(order, master, date.fromisoformat(args.today))
+    result = validate(order, reference, date.fromisoformat(args.today))
     print(json.dumps(result, indent=2))
     return 0
 

@@ -1,0 +1,169 @@
+openapi: 3.1.0
+info:
+  title: BIAN Customer Case Triage API
+  version: 0.1.0
+  description: |
+    Backend contract for the `bian-customer-case` skill. It exposes the same
+    rules and deadline computation as `scripts/triage_case.py` (rules C1 to C7).
+
+    Differences from the script:
+    - The internal deadline (rule C6) is server configuration. The caller
+      cannot change it.
+    - The request carries only the facts the rules need. The customer's
+      message, the summary and any personal data stay with the caller.
+
+    This API only triages. It never creates, routes or closes a case.
+
+    Relation to BIAN: this is this project's own design. It is not BIAN's
+    semantic API and does not follow its paths or naming. BIAN's "Customer
+    Case" service domain (release 14.0.0) opens a case with
+    `POST /CustomerCase/Initiate` and has no triage operation; placing triage
+    before that step is this project's reading. The request carries the
+    project's own categories, not BIAN's `CustomerCaseType` values. Sources are listed in
+    `reference/bian-customer-case.md`.
+servers:
+  - url: https://api.example.com/v1
+    description: Placeholder. Replace with the bank's deployment.
+security:
+  - bearerAuth: []
+tags:
+  - name: cases
+paths:
+  /cases/triage:
+    post:
+      tags: [cases]
+      operationId: triageCase
+      summary: Compute priority, routing and response deadline from the extracted case facts
+      description: |
+        Read-only and deterministic: the same facts and configuration give the
+        same result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriageRequest'
+            example:
+              case:
+                received_date: '2027-01-04'
+                category: payment
+                fraud_suspected: false
+                vulnerable_customer: false
+                regulator_or_lawyer_mentioned: false
+                amount_eur: 89.90
+      responses:
+        '200':
+          description: The case was triaged
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TriageResult'
+              example:
+                priority: normal
+                routes: [customer_service]
+                flags: []
+                rules: [C4]
+                deadline: '2027-01-25'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Short-lived access token issued by the bank's identity provider.
+        Required scope: `cases:triage`.
+  responses:
+    BadRequest:
+      description: The body is not in the expected shape, for example an unknown category or an invalid date
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: The token is missing, expired or invalid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: The token does not carry the required scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    TriageRequest:
+      type: object
+      required: [case]
+      additionalProperties: false
+      properties:
+        case:
+          $ref: '#/components/schemas/CaseFacts'
+    CaseFacts:
+      type: object
+      description: Facts extracted from the customer's message. No free text and no customer identity.
+      required: [received_date, category]
+      additionalProperties: false
+      properties:
+        received_date:
+          type: string
+          format: date
+        category:
+          type: string
+          enum: [payment, account, credit, data_protection, service, other]
+        fraud_suspected:
+          type: boolean
+          default: false
+        vulnerable_customer:
+          type: boolean
+          default: false
+        regulator_or_lawyer_mentioned:
+          type: boolean
+          default: false
+        amount_eur:
+          type: [number, 'null']
+          minimum: 0
+    TriageResult:
+      type: object
+      required: [priority, routes, flags, rules, deadline]
+      properties:
+        priority:
+          type: string
+          enum: [normal, high, urgent]
+        routes:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [customer_service, fraud_team_same_day, complaints_management, legal]
+        flags:
+          type: array
+          items:
+            type: string
+            enum: [trained_specialist]
+        rules:
+          type: array
+          description: IDs of the rules that fired
+          items:
+            type: string
+            enum: [C1, C2, C3, C4, C5, C6, C7]
+        deadline:
+          type: string
+          format: date
+          description: Latest date for the reply to the customer
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Short machine-readable code
+          example: invalid_request
+        message:
+          type: string
