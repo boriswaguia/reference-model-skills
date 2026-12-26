@@ -1,0 +1,53 @@
+# Reference model skills
+
+Skills that teach AI agents the core processes of a business, built on industry reference models: **BIAN** for banking, **SCOR** for supply chain, and more to come.
+
+## Why
+
+Most open-source AI agents cover code, marketing and customer support. The core of the value chain (orders, procurement, stock, shipping, banking operations) is mostly empty. Those processes have strict rules, and a mistake costs real money.
+
+Industry reference models already describe that work precisely. These skills turn them into something any AI agent can use.
+
+## Skills first, then agents
+
+- **A skill** packages the know-how: the procedure, the rules, scripts for anything that must be exact, and test cases. Skills follow the open [Agent Skills](https://agentskills.io) format, so they work with Claude, Codex, GitHub Copilot, Cursor, Gemini CLI and other agents that support it.
+- **An agent** puts skills to work on real data, adding tools (databases, email, APIs), permissions, an audit trail and a named owner.
+
+This repo holds the skills. Agents that use them come later, demonstrated on real data.
+
+## Three rules every skill follows
+
+1. **The LLM reads and writes; code calculates.** The LLM extracts facts from unstructured text. A script checks every rule and computes every amount, date and deadline. Same input, same output.
+2. **Every rule has an ID.** Rules are listed in `SKILL.md` with IDs (O1, C4...). The script reports which rules fired, and the evals check them.
+3. **Every skill has evals.** Two levels: the script is tested on known facts (no AI needed), and the agent is tested on real-looking messages, field by field. A skill is judged on correctness, speed, cost and ease of use.
+
+## Skills
+
+| Skill | Reference model | What it does | Rules |
+|---|---|---|---|
+| [scor-order-entry](skills/scor-order-entry) | SCOR: Order | Turns a customer order email into a checked sales order | O1–O9 |
+| [bian-customer-case](skills/bian-customer-case) | BIAN: Customer Case Management | Triages a bank customer complaint: category, escalation, legal deadline | C1–C7 |
+
+## Try it
+
+Copy a skill folder into your agent's skills folder (for Claude Code: `.claude/skills/`), then give the agent a message from `evals/cases.jsonl`.
+
+Run the script checks (Python 3.10+, standard library only):
+
+```
+python skills/scor-order-entry/evals/run_evals.py --check-validator
+python skills/bian-customer-case/evals/run_evals.py --check-script
+```
+
+To score an agent, save its extractions as JSONL (`{"id": ..., "order": {...}}` or `{"id": ..., "case": {...}}`) and run the same script with `--outputs your_file.jsonl`.
+
+## Status and caveats
+
+- Early work, built in public: one skill at a time.
+- Process and service domain names are summarized from memory. Check them against the official sources: [BIAN](https://bian.org) and ASCM's [SCOR Digital Standard](https://www.ascm.org). This repo does not copy BIAN or ASCM material.
+- Legal deadlines (PSD2, GDPR) are examples. Check them against current law and your own policy before any production use.
+- Sample data is fictional.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

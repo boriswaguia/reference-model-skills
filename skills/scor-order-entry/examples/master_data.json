@@ -1,0 +1,19 @@
+{
+  "customers": {
+    "C-1001": {"name": "Muster Maschinenbau GmbH", "email_domain": "muster-mb.example", "currency": "EUR"},
+    "C-1002": {"name": "Alpenblick Hotels AG", "email_domain": "alpenblick.example", "currency": "CHF"},
+    "C-1003": {"name": "Rhein Werkstatt UG", "email_domain": "rhein-werkstatt.example", "currency": "EUR"}
+  },
+  "catalog": {
+    "BOLT-M8": {"name": "Hex bolt M8 x 40, zinc", "price": 0.12},
+    "NUT-M8": {"name": "Hex nut M8, zinc", "price": 0.05},
+    "WASH-M8": {"name": "Washer M8, zinc", "price": 0.03},
+    "GLOVE-L": {"name": "Work gloves, size L (pair)", "price": 4.90}
+  },
+  "stock": {
+    "BOLT-M8": 5000,
+    "NUT-M8": 5000,
+    "WASH-M8": 120,
+    "GLOVE-L": 40
+  }
+}
