@@ -7,7 +7,8 @@ Two levels:
    computes the expected totals. It also checks that every rule ID is
    exercised by at least one case. The edge checks then feed it a list of
    malformed invoices and malformed reference data and require that none
-   comes back as `ok`; the list is in this file and is not exhaustive.
+   comes back as `ok`, and a few boundary invoices with the exact rules
+   expected; the list is in this file and is not exhaustive.
 
        python run_evals.py --check-script
 
@@ -21,15 +22,18 @@ Two levels:
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import sys
+import tempfile
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
 
-from match_invoice import match  # noqa: E402
+from match_invoice import main as script_main, match  # noqa: E402
 
 CASES = HERE / "cases.jsonl"
 REFERENCE = HERE.parent / "examples" / "reference_data.json"
@@ -70,7 +74,11 @@ GOOD = {"supplier_id": "S-2003", "invoice_number": "AC-1", "po_number": "PO-5003
         "lines": [{"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}], "net_total": "510.00"}
 BAD_LINE = {"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}
 
-# Malformed input must never come back as `ok`. Each entry: name, invoice, the rules expected.
+CARTONS = {"supplier_id": "S-2002", "invoice_number": "R-2026-200", "po_number": "PO-5002", "currency": "EUR",
+           "lines": [{"sku": "CARTON-A4", "qty": 200, "unit_price": "0.35"}], "net_total": "70.00"}
+
+# Each entry: name, invoice, the rules expected. Malformed input must never come back as `ok`;
+# an empty list means the invoice must come back as `ok`.
 EDGE_INVOICES = [
     ("the well-formed invoice these are built from", GOOD, []),
     ("blank invoice number", {**GOOD, "invoice_number": "  "}, ["M3"]),
@@ -89,6 +97,19 @@ EDGE_INVOICES = [
     ("currency is a number", {**GOOD, "currency": 5}, ["M10"]),
     ("unit price with an underscore", {**GOOD, "lines": [{**BAD_LINE, "unit_price": "1_2.75"}]}, ["M7"]),
     ("unit price in exponent form", {**GOOD, "lines": [{**BAD_LINE, "unit_price": "1275e-2"}]}, ["M7"]),
+    ("unit price is a JSON number, not a string", {**GOOD, "lines": [{**BAD_LINE, "unit_price": 12.75}]}, ["M7"]),
+    ("net total is a JSON number, not a string", {**GOOD, "net_total": 510}, ["M11"]),
+    # Both are the order price, 12.75, written with too many digits: only the digit limit can fire M7.
+    ("unit price with 11 decimals", {**GOOD, "lines": [{**BAD_LINE, "unit_price": "12.75000000000"}]}, ["M7"]),
+    ("unit price with 11 digits before the point", {**GOOD, "lines": [{**BAD_LINE, "unit_price": "00000000012.75"}]}, ["M7"]),
+    ("unit price above the limit of 1,000,000,000", {**GOOD, "lines": [{**BAD_LINE, "unit_price": "1000000000.01"}]}, ["M7"]),
+    ("unit price below the order price", {**GOOD, "net_total": None, "lines": [{**BAD_LINE, "unit_price": "12.70"}]}, ["M7"]),
+    ("a recorded invoice number, but from another supplier", {**GOOD, "invoice_number": "R-2026-118"}, []),
+    ("a recorded invoice number in other case and with spaces", {**CARTONS, "invoice_number": " r-2026-118 "}, ["M3"]),
+    ("one item on two lines, together as ordered", {**GOOD, "lines": [{**BAD_LINE, "qty": 20}, {**BAD_LINE, "qty": 20}]}, []),
+    ("one item on two lines, together more than ordered", {**GOOD, "net_total": None,
+                                                           "lines": [{**BAD_LINE, "qty": 20}, {**BAD_LINE, "qty": 21}]}, ["M8", "M9"]),
+    ("no lines, but a stated total", {**GOOD, "lines": []}, ["M4", "M11"]),
 ]
 
 # Input or reference data that cannot be used must stop the script (ValueError), not give a result.
@@ -98,7 +119,19 @@ def edge_errors(reference: dict) -> list[tuple]:
 
     po = reference["purchase_orders"]["PO-5003"]
     line = po["lines"][0]
+    receipt = reference["goods_receipts"][0]
+    recorded = reference["posted_invoices"][0]
     return [
+        ("posted_invoices is missing", CARTONS, {k: v for k, v in reference.items() if k != "posted_invoices"}),
+        ("goods_receipts is missing", CARTONS, {k: v for k, v in reference.items() if k != "goods_receipts"}),
+        ("a goods receipt is listed twice, in other case", CARTONS, {**reference, "goods_receipts": [
+            *reference["goods_receipts"], {**receipt, "receipt_id": receipt["receipt_id"].lower()}]}),
+        ("a goods receipt has no id", CARTONS, {**reference, "goods_receipts": [
+            *reference["goods_receipts"], {k: v for k, v in receipt.items() if k != "receipt_id"}]}),
+        ("a recorded invoice is listed twice, in other case", CARTONS, {**reference, "posted_invoices": [
+            *reference["posted_invoices"], {**recorded, "invoice_number": recorded["invoice_number"].lower()}]}),
+        ("purchase order price is a JSON number, not a string", GOOD, with_po({**po, "lines": [{**line, "unit_price": 12.75}]})),
+        ("tolerance is a JSON number, not a string", GOOD, {**reference, "price_tolerance_percent": 2}),
         ("invoice is not an object", [GOOD], reference),
         ("tolerance is not a number", GOOD, {**reference, "price_tolerance_percent": "two"}),
         ("purchase order price is not a number", GOOD, with_po({**po, "lines": [{**line, "unit_price": "abc"}]})),
@@ -141,7 +174,24 @@ def check_edges(reference: dict) -> int:
             ok, shown = True, f"stopped: {exc}"
         failures += not ok
         print(f"{'PASS' if ok else 'FAIL'} edge: {label}: {shown}")
-    total = len(EDGE_INVOICES) + len(edge_errors(reference))
+    # The command line refuses a file in which one JSON object gives the same key twice.
+    good, good_reference = json.dumps(GOOD), json.dumps(reference)
+    command_line = [
+        ("the well-formed invoice", good, good_reference, 0),
+        ("an invoice that gives `lines` twice", good.replace('"lines":', '"lines": [], "lines":', 1), good_reference, 2),
+        ("reference data that gives `suppliers` twice", good, good_reference.replace('"suppliers":', '"suppliers": {}, "suppliers":', 1), 2),
+    ]
+    with tempfile.TemporaryDirectory() as folder:
+        invoice_file, reference_file = Path(folder) / "invoice.json", Path(folder) / "reference_data.json"
+        for label, invoice_text, reference_text, expected in command_line:
+            invoice_file.write_text(invoice_text, encoding="utf-8")
+            reference_file.write_text(reference_text, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = script_main([str(invoice_file), "--reference", str(reference_file)])
+            ok = code == expected
+            failures += not ok
+            print(f"{'PASS' if ok else 'FAIL'} edge: command line: {label}: exit code {code}")
+    total = len(EDGE_INVOICES) + len(edge_errors(reference)) + len(command_line)
     print(f"\nEdge checks: {total - failures}/{total} pass")
     return failures
 

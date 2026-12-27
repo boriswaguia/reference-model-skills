@@ -68,6 +68,8 @@ One metric that fits the subject is not linked to this element: RL.3.30 Percenta
 
 SCOR has one practice with "Match" in its name: BP.188 Supply Chain Management Object Synchronization (3- or 4-Way Match). SCOR does not link it to S2.7 and it is not used here.
 
+One more practice that SCOR links to S2.7 mentions the subject: BP.005 Self-Invoicing. Its definition says that for a company that self-invoices, "reconciliation processes, such as three-way verification prior to payment of invoices, are no longer required". Self-invoicing is not handled by this skill.
+
 Not verified: the inputs and outputs in the S2.7 workflow diagram. It is an image and could not be read as text.
 
 ## Mapping to the skill
@@ -93,7 +95,7 @@ This mapping is this project's reading of SCOR.
 
 SCOR defines the process element and links metrics, practices and skills to it. It states no matching rules: neither the definition of S2.7 nor the definition of BP.148 names a tolerance, a duplicate check or a rule for totals. These parts are this project's design:
 
-- rules M1 to M12, including the duplicate check (M3), the optional price tolerance (M7) and the upper limit on quantities and amounts (1,000,000,000);
+- rules M1 to M12, including the duplicate check (M3), the optional price tolerance (M7) and the upper limits on quantities and amounts (1,000,000,000, and 10 digits before and after the decimal point);
 - counting quantities over all earlier invoices and all goods receipts of the same purchase order (M8, M9);
 - rounding each line total to two decimals, half up;
 - the invoice JSON shape and the reference data layout, and stopping without a result when the reference data is unusable;
@@ -116,7 +118,9 @@ These gaps are known and deliberate.
 - An invoice that rounds only its grand total. The script rounds each line, so such an invoice can fire M11 by a cent.
 - Item codes, order numbers, supplier IDs and currency codes written in another case or spelling. Spaces before and after are ignored; otherwise they must match exactly, and a mismatch is reported, never accepted.
 - Goods receipts and recorded invoices that do not fit a purchase order: one without an order number, with an item that is not on its order, or (for a recorded invoice) filed under another supplier makes the whole reference data unusable, and the script stops. Recorded invoices for services without an order therefore have to be left out of the reference data.
-- Amounts in other notations (thousands separators, exponents). They count as unreadable and are reported.
+- Amounts in other notations (thousands separators, exponents), amounts given as JSON numbers instead of strings, and amounts with more than 10 digits before or after the decimal point. They count as unreadable and are reported.
+- A goods receipt that was entered twice under two different ids. The script stops only when the same receipt id is listed twice; two ids are counted as two receipts, which can hide a difference under M8.
+- Fields the invoice JSON shape does not know. The script ignores them.
 
 ## Use of SCOR content
 

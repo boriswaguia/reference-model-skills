@@ -35,9 +35,10 @@ If neither is available, stop and say so. Do not do the comparison or compute th
 
    - `supplier_id`: look it up from the sender or the text, with `find_suppliers` (by email domain, then by company name) or, for the script, the supplier list in the reference data. If there is no match or more than one, use `null`.
    - `invoice_number`, `po_number`: as written on the invoice. If the invoice names no purchase order, `null`; do not search for one that might fit.
+   - `currency`: the currency code written on the invoice, otherwise `null`.
    - `sku`: the item code the supplier wrote, otherwise `null`.
-   - `qty`: the quantity invoiced, as a whole number.
-   - `unit_price`, `net_total`: amounts as strings with a decimal point, digits as written (`"0,125"` on the invoice becomes `"0.125"`). `net_total` is the total before tax. If the invoice does not state one, `null`; never calculate it.
+   - `qty`: the quantity invoiced, as a whole number. If the invoice does not state it as a number, `null`.
+   - `unit_price`, `net_total`: amounts as strings, never as JSON numbers, with a point as the decimal separator and no thousands separator; the digits stay as written (`"0,125"` on the invoice becomes `"0.125"`, `"1,090.00"` becomes `"1090.00"`). If you cannot tell whether a comma or point separates decimals or thousands, `null`. `net_total` is the total before tax. If the invoice does not state one, `null`; never calculate it. Never work out a unit price from a line total.
    - Anything you can't read with certainty: `null`, never a guess.
 
 2. **Match** by calling `match_invoice` with the invoice, or by running:
@@ -46,7 +47,7 @@ If neither is available, stop and say so. Do not do the comparison or compute th
    python scripts/match_invoice.py invoice.json --reference reference_data.json
    ```
 
-   If the script stops with "Not checked" (exit code 2), the invoice or the reference data could not be used: report the message and stop. Otherwise both ways return the same JSON result: `status` (`ok` or `needs_review`), the issues found (with rule IDs), the computed invoice total, the total of the same quantities at purchase order prices, and the difference.
+   If the script stops with "Not checked" (exit code 2), the invoice or the reference data could not be used: report the message and stop. Otherwise both ways return the same JSON result: `status` (`ok` or `needs_review`), the issues found (with rule IDs), the computed invoice total, the total of the same quantities at purchase order prices, and the difference. The invoice total is the sum of the lines the script could compute, listed in `lines`. If a line has no readable quantity or price, it is left out, and the total is then not the total of the whole invoice: do not present it as one.
 
 3. **Act on the result.**
    - `ok`: the invoice agrees with the order and the receipts. Present it with the computed totals for a person to approve, or pass it on if your tools and permissions allow. `ok` is not a payment approval.
@@ -80,17 +81,17 @@ Notes on how the rules fire:
 
 - If the supplier is unknown, M2 fires as well, because the order cannot be tied to them. The script never compares an invoice with another supplier's order.
 - M5, M8, M9, the price comparison in M7 and the currency comparison in M10 need the purchase order. If M2 fires, they are not checked; a line without a readable unit price still fires M7, and a currency that is not readable still fires M10. The M2 message is the same whether the order is unknown or belongs to another supplier.
-- M11 is checked only when every line has a readable quantity and price.
+- M11 is not checked when a line lacks a readable quantity or price. An invoice with no lines and a stated net total other than zero fires M4 and M11.
 - A repeated invoice usually fires M8 or M9 together with M3, because the first copy is already counted.
-- Quantities and amounts above 1,000,000,000 count as unreadable, and so do amounts that are not plain decimal numbers (M6, M7, M11).
-- The script checks the whole reference data before it looks at the invoice. If any of it is unusable (for example a purchase order with an unreadable price or with the same item on two lines, or a recorded invoice with an unreadable quantity), it stops with "Not checked" and gives no result.
+- Quantities and amounts above 1,000,000,000 count as unreadable. So do amounts that are not plain decimal numbers given as strings, or that have more than 10 digits before or after the decimal point (M6, M7, M11).
+- The script checks the whole reference data before it looks at the invoice. If any of it is unusable, it stops with "Not checked" and gives no result. Examples: a missing list of goods receipts or of recorded invoices, a purchase order with an unreadable price or with the same item on two lines, a goods receipt or a recorded invoice that is listed twice (the same receipt id, or the same invoice number from the same supplier, whatever the case of the letters) or has an unreadable quantity. It stops in the same way if a JSON object in either file gives the same key twice.
 
-These rules are this project's own design; SCOR does not define them. What SCOR says about S2.7 and BP.148 is quoted with its source in `reference/scor-three-way-match.md`, together with the list of what the script does not check (tax, dates, payment terms, bank details, quality).
+These rules are this project's own design. SCOR's definitions of S2.7 and BP.148 name no tolerance, no duplicate check and no rule for totals. What SCOR says about S2.7 and BP.148 is quoted with its source in `reference/scor-three-way-match.md`, together with the list of what the script does not check (tax, dates, payment terms, bank details, quality).
 
 ## Files
 
 - `scripts/match_invoice.py`: the comparison and the totals (Python, standard library only).
-- `reference/scor-three-way-match.md`: where this fits in SCOR (version 14.0) and which metrics it feeds, with the source of every claim.
+- `reference/scor-three-way-match.md`: where this fits in SCOR (version 14.0) and which metrics it feeds, with the source of every claim. The version number comes from ASCM's introduction PDF and is not machine-verified.
 - `examples/reference_data.json`: sample suppliers, purchase orders, goods receipts and recorded invoices. Replace with the company's real data or a tool that reads it.
 - `spec/openapi.yaml`: contract for the company backend (this project's own design). The company exposes it to agents as an MCP server with the tools `match_invoice` and `find_suppliers`.
 - `evals/`: test cases and the eval runner.

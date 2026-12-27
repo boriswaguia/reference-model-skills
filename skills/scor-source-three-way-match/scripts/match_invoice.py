@@ -16,18 +16,22 @@ import argparse
 import json
 import re
 import sys
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 CENT = Decimal("0.01")
 LIMIT = 1_000_000_000  # upper limit for quantities and amounts
-PLAIN_NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
+PLAIN_NUMBER = re.compile(r"[0-9]{1,10}(\.[0-9]{1,10})?")  # at most 10 digits before and 10 after the point
+PRECISION = 60  # enough digits for every product and sum of such numbers to be exact
 
 
 def to_decimal(value) -> Decimal | None:
-    """A plain decimal from 0 to LIMIT, or None if the value is missing or unreadable."""
-    if value is None or isinstance(value, bool) or not isinstance(value, (str, int, float)):
+    """A plain decimal from 0 to LIMIT given as a string, or None if the value is missing or unreadable.
+
+    Only strings are read: a JSON number may already have been through a float.
+    """
+    if not isinstance(value, str):
         return None
-    shown = str(value).strip()
+    shown = value.strip()
     if not PLAIN_NUMBER.fullmatch(shown):
         return None
     number = Decimal(shown)
@@ -140,15 +144,27 @@ def load_reference(reference) -> dict:
                     fail(f"an entry of {label} names {sku!r}, which is not on purchase order {po_number}")
                 totals[sku] = totals.get(sku, 0) + line["qty"]
 
-    add_quantities(reference.get("goods_receipts", []), "goods_receipts", "received")
-    posted = reference.get("posted_invoices", [])
+    # Both lists are required: a missing list would read as "nothing received" or "nothing recorded".
+    receipts = reference.get("goods_receipts")
+    add_quantities(receipts, "goods_receipts", "received")
+    receipt_ids = set()
+    for document in receipts:
+        receipt_id = need_id(document.get("receipt_id"), "the id of a goods receipt")
+        if key(receipt_id) in receipt_ids:
+            fail(f"goods receipt {receipt_id} is listed more than once")
+        receipt_ids.add(key(receipt_id))
+
+    posted = reference.get("posted_invoices")
     add_quantities(posted, "posted_invoices", "invoiced")
     numbers = set()
     for document in posted:
         supplier_id = need_id(document.get("supplier_id"), "the supplier of a recorded invoice")
         if supplier_id != orders[document["po_number"]]["supplier_id"]:
             fail(f"a recorded invoice for {document['po_number']} is filed under another supplier than the order's")
-        numbers.add((supplier_id, key(need_id(document.get("invoice_number"), "the number of a recorded invoice"))))
+        number = (supplier_id, key(need_id(document.get("invoice_number"), "the number of a recorded invoice")))
+        if number in numbers:
+            fail(f"recorded invoice {document['invoice_number']} of supplier {supplier_id} is listed more than once")
+        numbers.add(number)
 
     return {"tolerance": tolerance, "suppliers": suppliers, "orders": orders, "posted_numbers": numbers}
 
@@ -156,6 +172,12 @@ def load_reference(reference) -> dict:
 # --- The match
 
 def match(invoice: dict, reference: dict) -> dict:
+    with localcontext() as context:
+        context.prec = PRECISION  # no intermediate rounding: each amount is rounded once, by cents()
+        return _match(invoice, reference)
+
+
+def _match(invoice: dict, reference: dict) -> dict:
     ref = load_reference(reference)
     if not isinstance(invoice, dict):
         raise ValueError("The invoice must be a JSON object")
@@ -276,6 +298,16 @@ def match(invoice: dict, reference: dict) -> dict:
     }
 
 
+def unique_keys(pairs: list[tuple]) -> dict:
+    """Refuse a JSON object that gives the same key twice: one of the two values would be dropped."""
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError(f"the key {name!r} appears twice in one JSON object")
+        result[name] = value
+    return result
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("invoice")
@@ -284,9 +316,9 @@ def main(argv: list[str]) -> int:
 
     try:
         with open(args.invoice, encoding="utf-8-sig") as f:  # accepts a byte-order mark
-            invoice = json.load(f)
+            invoice = json.load(f, object_pairs_hook=unique_keys)
         with open(args.reference, encoding="utf-8-sig") as f:
-            reference = json.load(f)
+            reference = json.load(f, object_pairs_hook=unique_keys)
         result = match(invoice, reference)
     except (OSError, ValueError, RecursionError) as exc:  # json.JSONDecodeError is a ValueError
         print(f"Not checked: {exc}", file=sys.stderr)

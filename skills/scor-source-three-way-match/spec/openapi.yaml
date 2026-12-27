@@ -11,8 +11,17 @@ info:
     - Reference data (suppliers, purchase orders, goods receipts, recorded
       invoices, the price tolerance) is held by the server. The caller sends
       only the invoice.
-    - The response never contains data of a purchase order that was not
-      placed with the invoice's supplier.
+    - A body that does not fit the request schema (a missing required field,
+      an extra field, a value of the wrong type such as a quantity given as
+      text) is answered with 400. The script has no schema layer. It ignores
+      an extra field, so an invoice that is otherwise in order still comes
+      back as `ok`. A missing required field or a value of the wrong type is
+      reported under the rules, or stops the script with "Not checked" if
+      the invoice is not a JSON object; neither the script nor this API
+      returns `ok` for those.
+
+    As in the script, the response never contains data of a purchase order
+    that was not placed with the invoice's supplier.
 
     This API only checks an invoice. It never records one, approves one or
     issues a payment. The request carries no free text, no bank details and
@@ -20,8 +29,9 @@ info:
 
     Relation to SCOR: this API is this project's own design. SCOR defines the
     process element it supports (S2.7 Authorize Supplier Payment) and links
-    the practice BP.148 3-Way Delivery Verification to it, but defines no API
-    and states none of the rules. Sources are listed in
+    the practice BP.148 3-Way Delivery Verification to it, but defines no API.
+    Its definitions of S2.7 and BP.148 name no tolerance, no duplicate check
+    and no rule for totals. Sources are listed in
     `reference/scor-three-way-match.md`.
 servers:
   - url: https://api.example.com/v1
@@ -177,7 +187,8 @@ components:
     ReferenceDataError:
       description: |
         The server's own reference data is unusable (for example a purchase
-        order with an unreadable price). Nothing was checked. The script does
+        order with an unreadable price, or a goods receipt listed twice).
+        Nothing was checked. The script does
         the same: it stops with "Not checked" and exit code 2. The message
         must not contain data of another supplier.
       content:
@@ -216,14 +227,14 @@ components:
           description: The purchase order the invoice names (rule M2)
         currency:
           type: [string, 'null']
-          description: ISO 4217 code. `null` if the invoice states none (rule M10).
+          description: The currency code as written on the invoice, compared as text with the purchase order's currency. `null` if the invoice states none (rule M10).
         lines:
           type: array
           items:
             $ref: '#/components/schemas/InvoiceLine'
         net_total:
           type: [string, 'null']
-          description: The total before tax as stated on the invoice, as a plain decimal string, at most 1000000000; anything else is reported as unreadable under rule M11. Compared with the computed total (rule M11); never used as the total.
+          description: The total before tax as stated on the invoice, as a plain decimal string, at most 1000000000, with at most 10 digits before and 10 after the decimal point; anything else is reported as unreadable under rule M11 when every line could be computed. Spaces before and after are ignored. Compared with the computed total (rule M11); never used as the total.
     InvoiceLine:
       type: object
       additionalProperties: false
@@ -232,10 +243,10 @@ components:
           type: [string, 'null']
         qty:
           type: [number, 'null']
-          description: Send a JSON integer (200, not 200.0). Anything other than a whole number from 1 to 1000000000 is reported under rule M6.
+          description: Send a JSON integer (200, not 200.0). Any other number than a whole number from 1 to 1000000000, and `null`, is reported under rule M6.
         unit_price:
           type: [string, 'null']
-          description: Plain decimal amount as a string (digits and at most one decimal point), as stated on the invoice, at most 1000000000. It may have more than two decimals. Anything else is reported as unreadable under rule M7. Compared with the purchase order price (rule M7).
+          description: Plain decimal amount as a string (digits and at most one decimal point), as stated on the invoice, at most 1000000000. It may have more than two decimals; at most 10 digits before and 10 after the decimal point. Anything else is reported as unreadable under rule M7. Spaces before and after are ignored. Compared with the purchase order price (rule M7).
     MatchResult:
       type: object
       required: [status, issues, lines, invoice_total, po_total, difference, currency]
@@ -253,7 +264,9 @@ components:
           items:
             $ref: '#/components/schemas/ComputedLine'
         invoice_total:
-          $ref: '#/components/schemas/Amount'
+          description: The sum of the lines returned in `lines`. If a line could not be computed, it is not the total of the whole invoice, and `po_total` and `difference` are `null`.
+          allOf:
+            - $ref: '#/components/schemas/Amount'
         po_total:
           description: The same quantities at purchase order prices. `null` unless every line could be computed and is on the purchase order.
           oneOf:
