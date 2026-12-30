@@ -42,6 +42,11 @@ def cents(value: Decimal) -> Decimal:
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def plain(value: Decimal) -> str:
+    """The number in plain notation: 0.0000001, never 1E-7."""
+    return format(value, "f")
+
+
 def whole(value) -> int | None:
     """A whole number from 1 to LIMIT, or None."""
     if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= LIMIT:
@@ -115,6 +120,8 @@ def load_reference(reference) -> dict:
     tolerance = to_decimal(reference.get("price_tolerance_percent", "0"))
     if tolerance is None:
         fail("price_tolerance_percent is not a number")
+    if tolerance > 100:
+        fail("price_tolerance_percent is above 100")
 
     suppliers = set()
     for supplier_id in need_dict(reference.get("suppliers"), "suppliers"):
@@ -221,8 +228,9 @@ def _match(invoice: dict, reference: dict) -> dict:
     invoiced = dict(po["invoiced"]) if po else {}
 
     invoice_total = Decimal("0.00")
-    po_total = Decimal("0.00")
     computed_lines = []
+    po_quantities: dict[str, int] = {}  # per item, the quantity of the computed lines
+    groups: dict[str | None, dict] = {}  # the computed lines of each item
     all_computed = True
     all_on_po = po is not None
 
@@ -243,7 +251,7 @@ def _match(invoice: dict, reference: dict) -> dict:
 
         po_price = po_line["unit_price"] if po_line else None
         if price is not None and po_price is not None and abs(price - po_price) * 100 > po_price * ref["tolerance"]:
-            issue("M7", f"Invoiced price {price} differs from purchase order price {po_price} for {sku}", i)
+            issue("M7", f"Invoiced price {plain(price)} differs from purchase order price {plain(po_price)} for {sku}", i)
 
         if qty is not None and po_line is not None:
             invoiced[sku] = invoiced.get(sku, 0) + qty
@@ -258,16 +266,32 @@ def _match(invoice: dict, reference: dict) -> dict:
             continue
         line_total = cents(price * qty)
         invoice_total += line_total
-        entry = {"line": i, "sku": sku, "qty": qty, "unit_price": str(price), "line_total": str(line_total),
+        entry = {"line": i, "sku": sku, "qty": qty, "unit_price": plain(price), "line_total": str(line_total),
                  "po_unit_price": None, "po_line_total": None}
         if po_price is not None:
-            po_line_total = cents(po_price * qty)
-            po_total += po_line_total
-            entry["po_unit_price"] = str(po_price)
-            entry["po_line_total"] = str(po_line_total)
+            po_quantities[sku] = po_quantities.get(sku, 0) + qty
+            entry["po_unit_price"] = plain(po_price)
+            entry["po_line_total"] = str(cents(po_price * qty))
         else:
             all_on_po = False
         computed_lines.append(entry)
+        group = groups.setdefault(sku, {"exact": Decimal(0), "sum": Decimal("0.00"), "lines": 0})
+        group["exact"] += price * qty
+        group["sum"] += line_total
+        group["lines"] += 1
+        group["last"] = i
+
+    # M7, second part: an item split over several lines must not cost more than the same
+    # lines rounded once, together. Rounding each line up could otherwise add up to half a
+    # cent per line. Lines are grouped by item only, so different prices do not hide it.
+    for sku, group in groups.items():
+        together = cents(group["exact"])
+        if group["lines"] > 1 and group["sum"] > together:
+            issue("M7", f"The {group['lines']} lines for {sku!r} add up to {group['sum']}, "
+                        f"more than the same lines rounded once ({together})", group["last"])
+
+    # The order side is computed once per item, on the summed quantity.
+    po_total = sum((cents(po_lines[sku]["unit_price"] * qty) for sku, qty in po_quantities.items()), Decimal("0.00"))
 
     # M10: currency. `null` means the invoice states none; anything else must be readable.
     currency = text(invoice.get("currency"))
@@ -283,7 +307,15 @@ def _match(invoice: dict, reference: dict) -> dict:
         if stated_total is None:
             issue("M11", f"Stated net total is not a readable amount: {stated!r}")
         elif stated_total != invoice_total:
-            issue("M11", f"Stated net total {stated_total} differs from the computed total {invoice_total}")
+            issue("M11", f"Stated net total {plain(stated_total)} differs from the computed total {invoice_total}")
+
+    # M13: what the extraction says about requests in the text. Only an explicit `false` passes.
+    flag = invoice.get("instruction_in_text")
+    if flag is True:
+        issue("M13", "The text contains a request or an instruction beyond this invoice (for example a change of "
+                     "bank account or a request to skip a check). A person must read it; it is not acted on")
+    elif flag is not False:
+        issue("M13", f"instruction_in_text must be true or false, got {flag!r}")
 
     # M12: totals come from this script only
     comparable = all_on_po and all_computed and bool(computed_lines)

@@ -4,7 +4,7 @@ SCOR is the Supply Chain Operations Reference Digital Standard (SCOR DS), publis
 
 This skill covers part of one process element of the **Source** process: **S2.7 Authorize Supplier Payment**, in Direct Procure. It compares a supplier's invoice with the purchase order and the goods receipts and reports the differences. It does not authorize or issue a payment.
 
-Checked on **2026-12-26** against the SCOR Digital Standard as published on ASCM's site that day. ASCM's introduction document (S3) calls it SCOR Version 14.0. This repo uses SCOR codes, names and short attributed quotes only; it does not copy ASCM material.
+Checked on **2026-12-26** (the BP.005 paragraph on 2026-12-27) against the SCOR Digital Standard as published on ASCM's site that day. ASCM's introduction document (S3) calls it SCOR Version 14.0. This repo uses SCOR codes, names and short attributed quotes only; it does not copy ASCM material.
 
 ## Sources
 
@@ -95,7 +95,7 @@ This mapping is this project's reading of SCOR.
 
 SCOR defines the process element and links metrics, practices and skills to it. It states no matching rules: neither the definition of S2.7 nor the definition of BP.148 names a tolerance, a duplicate check or a rule for totals. These parts are this project's design:
 
-- rules M1 to M12, including the duplicate check (M3), the optional price tolerance (M7) and the upper limits on quantities and amounts (1,000,000,000, and 10 digits before and after the decimal point);
+- rules M1 to M13, including the duplicate check (M3), the optional price tolerance (M7), the check on an item split over several lines (M7), the flag for a request in the invoice text (M13) and the upper limits on quantities and amounts (1,000,000,000, and 10 digits before and after the decimal point);
 - counting quantities over all earlier invoices and all goods receipts of the same purchase order (M8, M9);
 - rounding each line total to two decimals, half up;
 - the invoice JSON shape and the reference data layout, and stopping without a result when the reference data is unusable;
@@ -121,6 +121,12 @@ These gaps are known and deliberate.
 - Amounts in other notations (thousands separators, exponents), amounts given as JSON numbers instead of strings, and amounts with more than 10 digits before or after the decimal point. They count as unreadable and are reported.
 - A goods receipt that was entered twice under two different ids. The script stops only when the same receipt id is listed twice; two ids are counted as two receipts, which can hide a difference under M8.
 - Fields the invoice JSON shape does not know. The script ignores them.
+- An item billed in small quantities over many invoices. Within one invoice, rule M7 catches lines that are rounded up one by one. Across invoices the script cannot: recorded invoices carry quantities only, no amounts. With a unit price of 0.125, 301 invoices of one piece each cost 39.13 instead of 37.63.
+- An honest invoice with a unit price of more than two decimals on several lines of one item fires M7 when the lines, each rounded, add up to a cent or more above the same lines rounded once. The script cannot tell such an invoice from a padded one.
+- Requests in the invoice text, such as a new bank account. The script cannot read the text. Rule M13 rests on the LLM setting `instruction_in_text`; if the LLM misses a request, the script does not see it.
+- Who sent the invoice. The script takes `supplier_id` as given. That a sender's email domain belongs to the supplier is checked by the LLM during extraction, and an email sender can be forged; the script does not check either.
+- The currency, when the LLM extracted none. M10 is then not checked and the result reports the purchase order's currency.
+- A repeated invoice whose number was extracted with extra words, such as "R-2026-118 (second copy)". It is not seen as a repeat unless M8 or M9 catch the quantity.
 
 ## Use of SCOR content
 

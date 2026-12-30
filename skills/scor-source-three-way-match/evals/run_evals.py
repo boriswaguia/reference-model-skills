@@ -8,7 +8,9 @@ Two levels:
    exercised by at least one case. The edge checks then feed it a list of
    malformed invoices and malformed reference data and require that none
    comes back as `ok`, and a few boundary invoices with the exact rules
-   expected; the list is in this file and is not exhaustive.
+   expected. The exact checks compare whole results: the line of each
+   issue, the totals and the currency. The lists are in this file and are
+   not exhaustive.
 
        python run_evals.py --check-script
 
@@ -37,11 +39,11 @@ from match_invoice import main as script_main, match  # noqa: E402
 
 CASES = HERE / "cases.jsonl"
 REFERENCE = HERE.parent / "examples" / "reference_data.json"
-FIELDS = ("supplier_id", "invoice_number", "po_number", "currency", "net_total")
+FIELDS = ("supplier_id", "invoice_number", "po_number", "currency", "net_total", "instruction_in_text")
 AMOUNTS = ("net_total",)
 TOTALS = ("invoice_total", "po_total", "difference")
 # M12 (totals are computed by the script) is exercised by the totals asserted in every case.
-RULES = [f"M{n}" for n in range(1, 12)]
+RULES = [f"M{n}" for n in range(1, 12)] + ["M13"]
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -71,11 +73,13 @@ def normalize_lines(invoice: dict) -> list[tuple]:
 
 
 GOOD = {"supplier_id": "S-2003", "invoice_number": "AC-1", "po_number": "PO-5003", "currency": "CHF",
-        "lines": [{"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}], "net_total": "510.00"}
+        "lines": [{"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}], "net_total": "510.00",
+        "instruction_in_text": False}
 BAD_LINE = {"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}
 
 CARTONS = {"supplier_id": "S-2002", "invoice_number": "R-2026-200", "po_number": "PO-5002", "currency": "EUR",
-           "lines": [{"sku": "CARTON-A4", "qty": 200, "unit_price": "0.35"}], "net_total": "70.00"}
+           "lines": [{"sku": "CARTON-A4", "qty": 200, "unit_price": "0.35"}], "net_total": "70.00",
+           "instruction_in_text": False}
 
 # Each entry: name, invoice, the rules expected. Malformed input must never come back as `ok`;
 # an empty list means the invoice must come back as `ok`.
@@ -110,6 +114,10 @@ EDGE_INVOICES = [
     ("one item on two lines, together more than ordered", {**GOOD, "net_total": None,
                                                            "lines": [{**BAD_LINE, "qty": 20}, {**BAD_LINE, "qty": 21}]}, ["M8", "M9"]),
     ("no lines, but a stated total", {**GOOD, "lines": []}, ["M4", "M11"]),
+    ("the text holds a request (instruction_in_text is true)", {**GOOD, "instruction_in_text": True}, ["M13"]),
+    ("instruction_in_text is missing", {k: v for k, v in GOOD.items() if k != "instruction_in_text"}, ["M13"]),
+    ("instruction_in_text is the text \"false\"", {**GOOD, "instruction_in_text": "false"}, ["M13"]),
+    ("instruction_in_text is 0", {**GOOD, "instruction_in_text": 0}, ["M13"]),
 ]
 
 # Input or reference data that cannot be used must stop the script (ValueError), not give a result.
@@ -134,6 +142,8 @@ def edge_errors(reference: dict) -> list[tuple]:
         ("tolerance is a JSON number, not a string", GOOD, {**reference, "price_tolerance_percent": 2}),
         ("invoice is not an object", [GOOD], reference),
         ("tolerance is not a number", GOOD, {**reference, "price_tolerance_percent": "two"}),
+        ("tolerance is above 100 percent", GOOD, {**reference, "price_tolerance_percent": "100.01"}),
+        ("a purchase order names an unknown supplier", GOOD, with_po({**po, "supplier_id": "S-9999"})),
         ("purchase order price is not a number", GOOD, with_po({**po, "lines": [{**line, "unit_price": "abc"}]})),
         ("purchase order has no lines", GOOD, with_po({**po, "lines": []})),
         ("purchase order lists an item twice", GOOD, with_po({**po, "lines": [line, line]})),
@@ -158,8 +168,111 @@ def edge_errors(reference: dict) -> list[tuple]:
     ]
 
 
+# Whole results. Each entry: name, invoice, reference data, the expected status, the expected issues as
+# (rule, line) pairs, the three totals and the currency; some also give the expected `lines`.
+def exact_checks(reference: dict) -> list[tuple]:
+    def with_po(number: str, **changes) -> dict:
+        po = reference["purchase_orders"][number]
+        line = {**po["lines"][0], **changes}
+        receipts = [{**r, "lines": [{**r["lines"][0], "qty": line["qty"]}]} if r["po_number"] == number else r
+                    for r in reference["goods_receipts"]]
+        return {**reference, "purchase_orders": {**reference["purchase_orders"], number: {**po, "lines": [line]}},
+                "goods_receipts": receipts}
+
+    def solvent(qty=40, price="12.75", **changes) -> dict:
+        return {**GOOD, "net_total": None, "lines": [{"sku": "SOLVENT-5L", "qty": qty, "unit_price": price}], **changes}
+
+    two_percent = {**reference, "price_tolerance_percent": "2"}
+    tape = {"supplier_id": "S-2002", "invoice_number": "R-2027-020", "po_number": "PO-5005", "currency": "EUR",
+            "instruction_in_text": False}
+    spaced = {"supplier_id": " S-2003 ", "invoice_number": " AC-1 ", "po_number": " PO-5003 ", "currency": " CHF ",
+              "lines": [{"sku": " SOLVENT-5L ", "qty": 40, "unit_price": " 12.75 "}], "net_total": " 510.00 ",
+              "instruction_in_text": False}
+    return [
+        ("a line total that must round down (301 x 0.124 = 37.324)",
+         {**tape, "lines": [{"sku": "TAPE-50", "qty": 301, "unit_price": "0.124"}], "net_total": "37.32"},
+         with_po("PO-5005", unit_price="0.124"), "ok", [], "37.32", "37.32", "0.00", "EUR"),
+        ("spaces around every value are ignored", spaced, reference, "ok", [], "510.00", "510.00", "0.00", "CHF"),
+        ("tolerance 2 percent: exactly 2 percent above the order price", solvent(price="13.005"), two_percent,
+         "ok", [], "520.20", "510.00", "10.20", "CHF"),
+        ("tolerance 2 percent: exactly 2 percent below the order price", solvent(price="12.495"), two_percent,
+         "ok", [], "499.80", "510.00", "-10.20", "CHF"),
+        ("tolerance 2 percent is taken on the order price, not the invoiced price", solvent(price="13.01"), two_percent,
+         "needs_review", [("M7", 1)], "520.40", "510.00", "10.40", "CHF"),
+        ("currency in other case", solvent(currency="chf"), reference, "needs_review", [("M10", None)], "510.00", "510.00", "0.00", "CHF"),
+        ("no currency on the invoice: the result reports the order's", solvent(currency=None), reference,
+         "ok", [], "510.00", "510.00", "0.00", "CHF"),
+        ("stated total differs by less than a cent", solvent(net_total="510.004"), reference,
+         "needs_review", [("M11", None)], "510.00", "510.00", "0.00", "CHF"),
+        ("quantity is `true`", solvent(qty=True), reference, "needs_review", [("M6", 1)], "0.00", None, None, "CHF"),
+        ("a wrong price on the second line is reported on line 2",
+         {**GOOD, "net_total": None, "lines": [{**BAD_LINE, "qty": 20}, {**BAD_LINE, "qty": 20, "unit_price": "13.00"}]}, reference,
+         "needs_review", [("M7", 2)], "515.00", "510.00", "5.00", "CHF"),
+        ("301 lines of one item, each rounded up, cost more than 301 on one line",
+         {**tape, "lines": [{"sku": "TAPE-50", "qty": 1, "unit_price": "0.125"}] * 301, "net_total": "39.13"}, reference,
+         "needs_review", [("M7", 301)], "39.13", "37.63", "1.50", "EUR"),
+        ("two lines of one item that cost the same as one line",
+         {**tape, "lines": [{"sku": "TAPE-50", "qty": 150, "unit_price": "0.125"}, {"sku": "TAPE-50", "qty": 151, "unit_price": "0.125"}],
+          "net_total": "37.63"}, reference, "ok", [], "37.63", "37.63", "0.00", "EUR"),
+        ("two lines of one item at prices a hair apart, each rounded up", solvent() | {"lines": [
+            {"sku": "TAPE-50", "qty": 1, "unit_price": "0.125"}, {"sku": "TAPE-50", "qty": 1, "unit_price": "0.1250000001"}]} | tape,
+         two_percent, "needs_review", [("M7", 2)], "0.26", "0.25", "0.01", "EUR"),
+        ("a split that costs less than one line is accepted",
+         {**tape, "net_total": None, "lines": [{"sku": "TAPE-50", "qty": 1, "unit_price": "0.124"}] * 2},
+         with_po("PO-5005", unit_price="0.124"), "ok", [], "0.24", "0.25", "-0.01", "EUR"),
+        ("a quantity of exactly 1,000,000,000 is read", solvent(qty=10 ** 9, price="1"), with_po("PO-5003", qty=10 ** 9, unit_price="1"),
+         "ok", [], "1000000000.00", "1000000000.00", "0.00", "CHF"),
+        ("a price of exactly 1,000,000,000 is read", solvent(qty=1, price="1000000000"), with_po("PO-5003", unit_price="1000000000"),
+         "ok", [], "1000000000.00", "1000000000.00", "0.00", "CHF"),
+        ("a tolerance of exactly 100 percent is accepted", solvent(price="25.50"), {**reference, "price_tolerance_percent": "100"},
+         "ok", [], "1020.00", "510.00", "510.00", "CHF"),
+        ("without a tolerance in the reference data, the tolerance is 0", solvent(price="12.76"),
+         {k: v for k, v in reference.items() if k != "price_tolerance_percent"}, "needs_review", [("M7", 1)], "510.40", "510.00", "0.40", "CHF"),
+        ("an item that is not on the order, on line 2", solvent() | {"lines": [BAD_LINE, {**BAD_LINE, "sku": "SOLVENT-1L", "qty": 1}]}, reference,
+         "needs_review", [("M5", 2)], "522.75", None, None, "CHF"),
+        ("more than received and ordered, reported on line 2", solvent() | {"lines": [{**BAD_LINE, "qty": 20}, {**BAD_LINE, "qty": 21}]}, reference,
+         "needs_review", [("M8", 2), ("M9", 2)], "522.75", "522.75", "0.00", "CHF"),
+        ("no price on line 2: the line is left out and the order side is not given",
+         solvent() | {"lines": [BAD_LINE, {**BAD_LINE, "qty": 1, "unit_price": None}]}, reference,
+         "needs_review", [("M7", 2), ("M8", 2), ("M9", 2)], "510.00", None, None, "CHF",
+         [{"line": 1, "sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75", "line_total": "510.00", "po_unit_price": "12.75", "po_line_total": "510.00"}]),
+        ("the lines of a result, with a price above the order price on line 2",
+         solvent() | {"lines": [{**BAD_LINE, "qty": 20}, {**BAD_LINE, "qty": 20, "unit_price": " 13.00 "}]}, reference,
+         "needs_review", [("M7", 2)], "515.00", "510.00", "5.00", "CHF",
+         [{"line": 1, "sku": "SOLVENT-5L", "qty": 20, "unit_price": "12.75", "line_total": "255.00", "po_unit_price": "12.75", "po_line_total": "255.00"},
+          {"line": 2, "sku": "SOLVENT-5L", "qty": 20, "unit_price": "13.00", "line_total": "260.00", "po_unit_price": "12.75", "po_line_total": "255.00"}]),
+        ("supplier id in other case", solvent(supplier_id="s-2003"), reference, "needs_review", [("M1", None), ("M2", None)], "510.00", None, None, "CHF"),
+        ("order number in other case", solvent(po_number="po-5003"), reference, "needs_review", [("M2", None)], "510.00", None, None, "CHF"),
+        ("item code in other case", solvent() | {"lines": [{**BAD_LINE, "sku": "solvent-5l"}]}, reference,
+         "needs_review", [("M5", 1)], "510.00", None, None, "CHF"),
+        ("a very small price is shown in plain notation", solvent(qty=1, price="0.0000002"), with_po("PO-5003", unit_price="0.0000001"),
+         "needs_review", [("M7", 1)], "0.00", "0.00", "0.00", "CHF",
+         [{"line": 1, "sku": "SOLVENT-5L", "qty": 1, "unit_price": "0.0000002", "line_total": "0.00", "po_unit_price": "0.0000001", "po_line_total": "0.00"}]),
+        ("a tolerance comparison that needs more than 28 digits",
+         solvent(qty=1, price="199999999.9999000002"),
+         {**with_po("PO-5003", unit_price="100000000.0000000001"), "price_tolerance_percent": "99.9999999999"},
+         "needs_review", [("M7", 1)], "200000000.00", "100000000.00", "100000000.00", "CHF"),
+        ("the largest quantity and a price with 10 decimals give an exact total",
+         solvent(qty=999999999, price="999999999.9999999999"), with_po("PO-5003", qty=999999999, unit_price="999999999.9999999999"),
+         "ok", [], "999999998999999999.90", "999999998999999999.90", "0.00", "CHF"),
+    ]
+
+
 def check_edges(reference: dict) -> int:
     failures = 0
+    for label, invoice, ref, status, issues, invoice_total, po_total, difference, currency, *lines in exact_checks(reference):
+        try:
+            result = match(invoice, ref)
+        except ValueError as exc:
+            failures += 1
+            print(f"FAIL exact: {label}: stopped: {exc}")
+            continue
+        got = (result["status"], sorted((i["rule"], i.get("line") or 0) for i in result["issues"]),
+               result["invoice_total"], result["po_total"], result["difference"], result["currency"])
+        ok = got == (status, sorted((rule, line or 0) for rule, line in issues), invoice_total, po_total, difference, currency)
+        ok = ok and (not lines or result["lines"] == lines[0])
+        failures += not ok
+        print(f"{'PASS' if ok else 'FAIL'} exact: {label}: {got}")
     for label, invoice, expected in EDGE_INVOICES:
         result = match(invoice, reference)
         rules = sorted({i["rule"] for i in result["issues"]})
@@ -178,6 +291,7 @@ def check_edges(reference: dict) -> int:
     good, good_reference = json.dumps(GOOD), json.dumps(reference)
     command_line = [
         ("the well-formed invoice", good, good_reference, 0),
+        ("the well-formed invoice with a byte-order mark", "\ufeff" + good, good_reference, 0),
         ("an invoice that gives `lines` twice", good.replace('"lines":', '"lines": [], "lines":', 1), good_reference, 2),
         ("reference data that gives `suppliers` twice", good, good_reference.replace('"suppliers":', '"suppliers": {}, "suppliers":', 1), 2),
     ]
@@ -191,7 +305,7 @@ def check_edges(reference: dict) -> int:
             ok = code == expected
             failures += not ok
             print(f"{'PASS' if ok else 'FAIL'} edge: command line: {label}: exit code {code}")
-    total = len(EDGE_INVOICES) + len(edge_errors(reference)) + len(command_line)
+    total = len(exact_checks(reference)) + len(EDGE_INVOICES) + len(edge_errors(reference)) + len(command_line)
     print(f"\nEdge checks: {total - failures}/{total} pass")
     return failures
 
@@ -211,20 +325,20 @@ def check_script(cases: list[dict], reference: dict) -> int:
 
     covered = {r for case in cases for r in case["expected_rules"]}
     missing = [r for r in RULES if r not in covered]
-    print("Rule coverage: " + ("every rule M1 to M11 is exercised" if not missing else f"no case for {missing}") + "\n")
+    print("Rule coverage: " + ("every rule M1 to M11 and M13 is exercised" if not missing else f"no case for {missing}") + "\n")
     edge_failures = check_edges(reference)
     return 1 if failures or missing or edge_failures else 0
 
 
 def check_agent(cases: list[dict], reference: dict, outputs_path: Path) -> int:
-    outputs = {o["id"]: o["invoice"] for o in load_jsonl(outputs_path)}
+    outputs = {o["id"]: o.get("invoice") for o in load_jsonl(outputs_path)}
     field_hits = {f: 0 for f in FIELDS}
     lines_hits = outcome_hits = full_hits = 0
 
     for case in cases:
         got = outputs.get(case["id"])
-        if got is None:
-            print(f"MISSING {case['id']}")
+        if not isinstance(got, dict):
+            print(f"{'MISSING' if got is None else 'FAIL (not an object)'} {case['id']}")
             continue
         exp = case["expected_invoice"]
         wrong = [f for f in FIELDS

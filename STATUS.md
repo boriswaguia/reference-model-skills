@@ -2,13 +2,13 @@
 
 Read this first at the start of every session; update it at the end.
 
-## Where we are (2026-12-27)
+## Where we are (2026-12-30)
 
 - Three skills, all with script evals passing:
   - `scor-order-entry` (SCOR 14.0, O2.2 Receive, Enter, and Validate Order): 11/11 cases.
   - `bian-customer-case` (BIAN 14.0, Customer Case): 8/8 cases.
-  - `scor-source-three-way-match` (SCOR 14.0, S2.7 Authorize Supplier Payment, with practice BP.148 3-Way Delivery Verification): 21/21 cases, 55/55 edge checks.
-- First agent eval run on 2026-12-27, one run per skill. A Claude Code subagent (model Claude Fable 5.2) was given `SKILL.md`, the script and the sample reference data, and the messages without the expected values. Scored with `--outputs`: `scor-order-entry` 11/11, `bian-customer-case` 8/8, `scor-source-three-way-match` 21/21, every field and every outcome correct. This is one run on small case sets written by the author of the skills; speed and cost were not measured, and the outputs are not kept in the repo.
+  - `scor-source-three-way-match` (SCOR 14.0, S2.7 Authorize Supplier Payment, with practice BP.148 3-Way Delivery Verification): 24/24 cases, 90/90 edge and exact checks.
+- Agent eval runs. First run on 2026-12-27, one per skill. A Claude Code subagent (model Claude Fable 5.2) was given `SKILL.md`, the script and the sample reference data, and the messages without the expected values. Scored with `--outputs`: `scor-order-entry` 11/11, `bian-customer-case` 8/8, `scor-source-three-way-match` 21/21, every field and every outcome correct. The three-way match was run again on 2026-12-30 after rule M13 and three cases were added: 24/24. These are single runs on small case sets written by the author of the skills; speed and cost were not measured, and the outputs are not kept in the repo.
 - What the agents found unclear in the instructions (not fixed yet): `amount_eur` is not defined in the BIAN skill, and a disputed direct debit or double charge can be read as fraud; the order skill does not say when to fill `currency` or whether `qty` may be `null`; no skill says what to do with a message that is not an order, a complaint or an invoice.
 - All three skills checked against the official sources on 2026-12-26, then reviewed by an independent agent; sources, and what is machine-tested or only read once, are listed in each skill's `reference/` file. The BIAN skill had named the wrong service domain (Customer Case Management); corrected to Customer Case. The roadmap's "SCOR Source" for the three-way match turned out to be the element S2.7.
 - Each skill has an OpenAPI contract in `spec/` for a backend that serves the same rules. Agents reach it as MCP tools (`validate_order`, `find_customers`, `triage_case`, `match_invoice`, `find_suppliers`). No backend exists yet.
