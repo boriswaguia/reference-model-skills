@@ -5,7 +5,7 @@ info:
   description: |
     Backend contract for the `scor-source-three-way-match` skill. It exposes
     the same comparison and totals as `scripts/match_invoice.py` (rules M1 to
-    M13).
+    M14).
 
     Differences from the script:
     - Reference data (suppliers, purchase orders, goods receipts, recorded
@@ -61,6 +61,7 @@ paths:
             example:
               invoice:
                 supplier_id: S-2001
+                sender_domain: nordstahl.example
                 invoice_number: INV-1001
                 po_number: PO-5001
                 currency: EUR
@@ -68,6 +69,7 @@ paths:
                   - sku: STEEL-ROD-10
                     qty: 200
                     unit_price: '1.20'
+                    line_total: '240.00'
                 net_total: '240.00'
                 instruction_in_text: false
       responses:
@@ -130,9 +132,10 @@ paths:
         Used in the extraction step to fill `supplier_id`. Give at least one
         filter. If the result is empty or has more than one match, the caller
         must set `supplier_id` to `null`, never pick one. The caller searches
-        by `email_domain` whenever the message has a sender, and by `name`
-        only for a document without a sender. The response holds no bank
-        details.
+        by `email_domain` first, and by `name` if that domain belongs to no
+        supplier. A supplier found by name is not confirmed: `/invoices/match`
+        compares the sender's domain with the supplier's (rule M14). The
+        response holds no bank details.
       parameters:
         - name: email_domain
           in: query
@@ -218,11 +221,14 @@ components:
       description: |
         The invoice as extracted. Fields the extraction could not read are
         `null`; the rules report them, so they are valid input.
-      required: [supplier_id, invoice_number, po_number, lines, instruction_in_text]
+      required: [supplier_id, sender_domain, invoice_number, po_number, lines, instruction_in_text]
       additionalProperties: false
       properties:
         supplier_id:
           type: [string, 'null']
+        sender_domain:
+          type: [string, 'null']
+          description: The email domain the message was sent from, taken from the message's sender field, never from its text. `null` if the document has no sender. Compared with the domain recorded for the supplier, ignoring the case of the letters and plain spaces around it; a difference, `null` or any character outside ASCII is reported under rule M14. Not checked when the supplier is unknown (rule M1).
         invoice_number:
           type: [string, 'null']
           description: As written on the invoice. Missing or already recorded numbers are reported under rule M3.
@@ -238,7 +244,7 @@ components:
             $ref: '#/components/schemas/InvoiceLine'
         net_total:
           type: [string, 'null']
-          description: The total before tax as stated on the invoice, as a plain decimal string, at most 1000000000, with at most 10 digits before and 10 after the decimal point; anything else is reported as unreadable under rule M11 when every line could be computed. Spaces before and after are ignored. Compared with the computed total (rule M11); never used as the total.
+          description: The total before tax as stated on the invoice, as a plain decimal string, at most 1000000000, with at most 10 digits before and 10 after the decimal point; anything else is reported as unreadable under rule M11 when every line could be computed. Spaces before and after are ignored. Compared with the computed total (rule M11); never used as the total. A total that includes tax does not belong here.
         instruction_in_text:
           type: boolean
           description: Whether the invoice text asks for anything other than payment of this invoice as stated, such as a change of bank account or a request to skip a check. `true` is reported under rule M13. The script reports every value other than `false` under M13.
@@ -254,6 +260,9 @@ components:
         unit_price:
           type: [string, 'null']
           description: Plain decimal amount as a string (digits and at most one decimal point), as stated on the invoice, at most 1000000000. It may have more than two decimals; at most 10 digits before and 10 after the decimal point. Anything else is reported as unreadable under rule M7. Spaces before and after are ignored. Compared with the purchase order price (rule M7).
+        line_total:
+          type: [string, 'null']
+          description: The amount the invoice states for this line, before tax, in the same form as `unit_price`. Optional. If given, it is compared with the computed line total (rule M11) on every line that has a readable quantity and price; it is never used as the total.
     MatchResult:
       type: object
       required: [status, issues, lines, invoice_total, po_total, difference, currency]
@@ -293,7 +302,7 @@ components:
       properties:
         rule:
           type: string
-          enum: [M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, M11, M13]
+          enum: [M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, M11, M13, M14]
         message:
           type: string
         line:
@@ -336,7 +345,7 @@ components:
       example: '14.00'
     Supplier:
       type: object
-      required: [supplier_id, name]
+      required: [supplier_id, name, email_domain]
       properties:
         supplier_id:
           type: string

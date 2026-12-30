@@ -1,6 +1,6 @@
 # Where this skill fits in SCOR
 
-SCOR is the Supply Chain Operations Reference Digital Standard (SCOR DS), published by ASCM.
+SCOR is the Supply Chain Operations Reference Digital Standard (SCOR DS), published by ASCM. This sentence rests on S3 and is not machine-verified.
 
 This skill covers part of one process element of the **Source** process: **S2.7 Authorize Supplier Payment**, in Direct Procure. It compares a supplier's invoice with the purchase order and the goods receipts and reports the differences. It does not authorize or issue a payment.
 
@@ -95,7 +95,7 @@ This mapping is this project's reading of SCOR.
 
 SCOR defines the process element and links metrics, practices and skills to it. It states no matching rules: neither the definition of S2.7 nor the definition of BP.148 names a tolerance, a duplicate check or a rule for totals. These parts are this project's design:
 
-- rules M1 to M13, including the duplicate check (M3), the optional price tolerance (M7), the check on an item split over several lines (M7), the flag for a request in the invoice text (M13) and the upper limits on quantities and amounts (1,000,000,000, and 10 digits before and after the decimal point);
+- rules M1 to M14, including the duplicate check (M3), the optional price tolerance (M7), the check on an item split over several lines (M7), the flag for a request in the invoice text (M13), the comparison of the sender's email domain with the supplier's (M14) and the upper limits on quantities and amounts (1,000,000,000, and 10 digits before and after the decimal point);
 - counting quantities over all earlier invoices and all goods receipts of the same purchase order (M8, M9);
 - rounding each line total to two decimals, half up;
 - the invoice JSON shape and the reference data layout, and stopping without a result when the reference data is unusable;
@@ -124,7 +124,9 @@ These gaps are known and deliberate.
 - An item billed in small quantities over many invoices. Within one invoice, rule M7 catches lines that are rounded up one by one. Across invoices the script cannot: recorded invoices carry quantities only, no amounts. With a unit price of 0.125, 301 invoices of one piece each cost 39.13 instead of 37.63.
 - An honest invoice with a unit price of more than two decimals on several lines of one item fires M7 when the lines, each rounded, add up to a cent or more above the same lines rounded once. The script cannot tell such an invoice from a padded one.
 - Requests in the invoice text, such as a new bank account. The script cannot read the text. Rule M13 rests on the LLM setting `instruction_in_text`; if the LLM misses a request, the script does not see it.
-- Who sent the invoice. The script takes `supplier_id` as given. That a sender's email domain belongs to the supplier is checked by the LLM during extraction, and an email sender can be forged; the script does not check either.
+- Whether the sender is genuine. Rule M14 compares `sender_domain` with the domain recorded for the supplier, but the LLM reads that domain from the message, and an email sender can be forged. The script does not check how the message was delivered.
+- The amount the invoice asks for, unless it is given as the net total or as a line amount. M11 has otherwise nothing to compare, and the computed total is all there is. A total that includes tax, and the tax itself, are never compared: an invoice with correct net amounts and an inflated amount payable comes back `ok`. `SKILL.md` has the LLM quote such a total as not checked.
+- Suppliers that invoice from more than one email domain, through an invoicing service, from a subdomain, or on paper. One domain is recorded per supplier, so each of these fires M14 and goes to a person. So does a supplier with an internationalised domain unless it is recorded, and read by the LLM, in its ASCII (punycode) form. Two suppliers that share a domain, or a supplier without one, make the reference data unusable and the script stops.
 - The currency, when the LLM extracted none. M10 is then not checked and the result reports the purchase order's currency.
 - A repeated invoice whose number was extracted with extra words, such as "R-2026-118 (second copy)". It is not seen as a repeat unless M8 or M9 catch the quantity.
 

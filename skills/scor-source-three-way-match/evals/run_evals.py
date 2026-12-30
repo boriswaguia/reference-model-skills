@@ -39,11 +39,11 @@ from match_invoice import main as script_main, match  # noqa: E402
 
 CASES = HERE / "cases.jsonl"
 REFERENCE = HERE.parent / "examples" / "reference_data.json"
-FIELDS = ("supplier_id", "invoice_number", "po_number", "currency", "net_total", "instruction_in_text")
+FIELDS = ("supplier_id", "sender_domain", "invoice_number", "po_number", "currency", "net_total", "instruction_in_text")
 AMOUNTS = ("net_total",)
 TOTALS = ("invoice_total", "po_total", "difference")
 # M12 (totals are computed by the script) is exercised by the totals asserted in every case.
-RULES = [f"M{n}" for n in range(1, 12)] + ["M13"]
+RULES = [f"M{n}" for n in range(1, 12)] + ["M13", "M14"]
 
 
 def load_jsonl(path: Path) -> list[dict]:
@@ -69,15 +69,21 @@ def outcome_ok(result: dict, case: dict) -> bool:
 
 
 def normalize_lines(invoice: dict) -> list[tuple]:
-    return sorted(((l.get("sku"), l.get("qty"), amount(l.get("unit_price"))) for l in invoice.get("lines") or []), key=repr)
+    return sorted(((l.get("sku"), l.get("qty"), amount(l.get("unit_price")), amount(l.get("line_total")))
+                   for l in invoice.get("lines") or []), key=repr)
 
 
-GOOD = {"supplier_id": "S-2003", "invoice_number": "AC-1", "po_number": "PO-5003", "currency": "CHF",
+def same(got, expected) -> bool:
+    """Equal in value and in type, so 0 is not `false` and 1 is not `true`."""
+    return type(got) is type(expected) and got == expected
+
+
+GOOD = {"supplier_id": "S-2003", "sender_domain": "alpen-chemie.example", "invoice_number": "AC-1", "po_number": "PO-5003", "currency": "CHF",
         "lines": [{"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}], "net_total": "510.00",
         "instruction_in_text": False}
 BAD_LINE = {"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}
 
-CARTONS = {"supplier_id": "S-2002", "invoice_number": "R-2026-200", "po_number": "PO-5002", "currency": "EUR",
+CARTONS = {"supplier_id": "S-2002", "sender_domain": "verpackung-sued.example", "invoice_number": "R-2026-200", "po_number": "PO-5002", "currency": "EUR",
            "lines": [{"sku": "CARTON-A4", "qty": 200, "unit_price": "0.35"}], "net_total": "70.00",
            "instruction_in_text": False}
 
@@ -118,6 +124,42 @@ EDGE_INVOICES = [
     ("instruction_in_text is missing", {k: v for k, v in GOOD.items() if k != "instruction_in_text"}, ["M13"]),
     ("instruction_in_text is the text \"false\"", {**GOOD, "instruction_in_text": "false"}, ["M13"]),
     ("instruction_in_text is 0", {**GOOD, "instruction_in_text": 0}, ["M13"]),
+    ("no sender domain", {**GOOD, "sender_domain": None}, ["M14"]),
+    ("sender domain is missing", {k: v for k, v in GOOD.items() if k != "sender_domain"}, ["M14"]),
+    ("sender domain of another supplier", {**GOOD, "sender_domain": "nordstahl.example"}, ["M14"]),
+    ("sender is a subdomain of the supplier's domain", {**GOOD, "sender_domain": "mail.alpen-chemie.example"}, ["M14"]),
+    ("sender domain only ends like the supplier's", {**GOOD, "sender_domain": "evil-alpen-chemie.example"}, ["M14"]),
+    ("sender domain is a list", {**GOOD, "sender_domain": ["alpen-chemie.example"]}, ["M14"]),
+    ("sender domain with a trailing dot", {**GOOD, "sender_domain": "alpen-chemie.example."}, ["M14"]),
+    ("sender given as a full address", {**GOOD, "sender_domain": "billing@alpen-chemie.example"}, ["M14"]),
+    ("sender domain with a space inside", {**GOOD, "sender_domain": "alpen-chemie .example"}, ["M14"]),
+    ("sender domain with www. in front", {**GOOD, "sender_domain": "www.alpen-chemie.example"}, ["M14"]),
+    ("sender domain followed by a no-break space", {**GOOD, "sender_domain": "alpen-chemie.example\u00a0"}, ["M14"]),
+    ("sender domain with a Kelvin sign for k", {**CARTONS, "sender_domain": "verpac\u212aung-sued.example"}, ["M14"]),
+    ("sender domain is an empty text", {**GOOD, "sender_domain": ""}, ["M14"]),
+    ("foreign sender, second supplier", {**CARTONS, "sender_domain": "nordstahl.example"}, ["M14"]),
+    ("foreign sender, no currency and no net total", {**GOOD, "sender_domain": "nordstahl.example", "currency": None, "net_total": None}, ["M14"]),
+    ("foreign sender, two lines", {**GOOD, "sender_domain": "nordstahl.example", "lines": [{**BAD_LINE, "qty": 20}, {**BAD_LINE, "qty": 20}]}, ["M14"]),
+    ("foreign sender and another supplier's order", {**GOOD, "sender_domain": "nordstahl.example", "po_number": "PO-5001"}, ["M2", "M14"]),
+    ("foreign sender and a request in the text", {**GOOD, "sender_domain": "nordstahl.example", "instruction_in_text": True}, ["M13", "M14"]),
+    ("foreign sender and no lines", {**GOOD, "sender_domain": "nordstahl.example", "lines": [], "net_total": None}, ["M4", "M14"]),
+    ("stated line amount below the computed one", {**GOOD, "lines": [{**BAD_LINE, "line_total": "460.00"}]}, ["M11"]),
+    ("stated line amount is an empty text", {**GOOD, "lines": [{**BAD_LINE, "line_total": ""}]}, ["M11"]),
+    ("stated line amount is 0", {**GOOD, "lines": [{**BAD_LINE, "line_total": 0}]}, ["M11"]),
+    ("stated line amount is false", {**GOOD, "lines": [{**BAD_LINE, "line_total": False}]}, ["M11"]),
+    ("stated line amount with a thousands separator", {**GOOD, "lines": [{**BAD_LINE, "line_total": "0,510.00"}]}, ["M11"]),
+    ("stated line amount a cent off", {**GOOD, "lines": [{**BAD_LINE, "line_total": "510.01"}]}, ["M11"]),
+    ("stated line amount with a third decimal", {**GOOD, "lines": [{**BAD_LINE, "line_total": "510.004"}]}, ["M11"]),
+    ("correct line amounts, wrong net total", {**GOOD, "net_total": "560.00", "lines": [{**BAD_LINE, "line_total": "510.00"}]}, ["M11"]),
+    ("line amount on an item that is not on the order", {**GOOD, "net_total": None, "lines": [{**BAD_LINE, "sku": "SOLVENT-1L", "line_total": "999.00"}]}, ["M5", "M11"]),
+    ("line amount when the order is unknown", {**GOOD, "po_number": "PO-0000", "net_total": None, "lines": [{**BAD_LINE, "line_total": "999.00"}]}, ["M2", "M11"]),
+    ("unknown supplier: the sender is not checked", {**GOOD, "supplier_id": "S-9999", "sender_domain": None}, ["M1", "M2"]),
+    ("stated line amount differs from the computed one", {**GOOD, "lines": [{**BAD_LINE, "line_total": "560.00"}]}, ["M11"]),
+    ("stated line amount equals the computed one", {**GOOD, "lines": [{**BAD_LINE, "line_total": "510.0"}]}, []),
+    ("stated line amount is a JSON number", {**GOOD, "lines": [{**BAD_LINE, "line_total": 510}]}, ["M11"]),
+    ("unit price without a digit before the point", {**GOOD, "lines": [{**BAD_LINE, "unit_price": ".75"}]}, ["M7"]),
+    ("unit price without a digit after the point", {**GOOD, "lines": [{**BAD_LINE, "unit_price": "12."}]}, ["M7"]),
+    ("unit price in full-width digits", {**GOOD, "lines": [{**BAD_LINE, "unit_price": "\uff11\uff12.75"}]}, ["M7"]),
 ]
 
 # Input or reference data that cannot be used must stop the script (ValueError), not give a result.
@@ -144,6 +186,32 @@ def edge_errors(reference: dict) -> list[tuple]:
         ("tolerance is not a number", GOOD, {**reference, "price_tolerance_percent": "two"}),
         ("tolerance is above 100 percent", GOOD, {**reference, "price_tolerance_percent": "100.01"}),
         ("a purchase order names an unknown supplier", GOOD, with_po({**po, "supplier_id": "S-9999"})),
+        ("a supplier has no email domain", GOOD, {**reference, "suppliers": {**reference["suppliers"], "S-2001": {"name": "Nordstahl Handel GmbH"}}}),
+        ("a supplier that no order names has no email domain", GOOD, {**reference, "suppliers": {**reference["suppliers"], "S-2005": {"name": "Idle AG"}}}),
+        ("a supplier's email domain has a space in front", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": " alpen-chemie.example"}}}),
+        ("a supplier's email domain is a full address", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": "billing@alpen-chemie.example"}}}),
+        ("a supplier's email domain has one label only", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": "localhost"}}}),
+        ("a supplier's email domain has a label that starts with a hyphen", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": "-alpen.example"}}}),
+        ("a supplier's email domain has an underscore", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": "alpen_chemie.example"}}}),
+        ("a supplier's email domain has a Kelvin sign for k", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": "alpen-chemie\u212a.example"}}}),
+        ("a supplier's email domain ends in a dot", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": "alpen-chemie.example."}}}),
+        ("the first and a fourth supplier share one email domain", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2004": {"name": "Other AG", "email_domain": "nordstahl.example"}}}),
+        ("a supplier entry is a list", GOOD, {**reference, "suppliers": {**reference["suppliers"], "S-2001": ["nordstahl.example"]}}),
+        ("a supplier entry is null", GOOD, {**reference, "suppliers": {**reference["suppliers"], "S-2001": None}}),
+        ("two suppliers share one email domain, in other case", GOOD, {**reference, "suppliers": {
+            **reference["suppliers"], "S-2004": {"name": "Other AG", "email_domain": "ALPEN-CHEMIE.example"}}}),
+        ("a goods receipt names an unknown purchase order", GOOD, {**reference, "goods_receipts": [
+            *reference["goods_receipts"], {"receipt_id": "GR-1", "po_number": "PO-0000", "lines": [{"sku": "SOLVENT-5L", "qty": 1}]}]}),
+        ("a recorded invoice names an unknown purchase order", GOOD, {**reference, "posted_invoices": [
+            *reference["posted_invoices"], {"supplier_id": "S-2003", "invoice_number": "AC-0", "po_number": "PO-0000", "lines": [{"sku": "SOLVENT-5L", "qty": 1}]}]}),
         ("purchase order price is not a number", GOOD, with_po({**po, "lines": [{**line, "unit_price": "abc"}]})),
         ("purchase order has no lines", GOOD, with_po({**po, "lines": []})),
         ("purchase order lists an item twice", GOOD, with_po({**po, "lines": [line, line]})),
@@ -183,9 +251,9 @@ def exact_checks(reference: dict) -> list[tuple]:
         return {**GOOD, "net_total": None, "lines": [{"sku": "SOLVENT-5L", "qty": qty, "unit_price": price}], **changes}
 
     two_percent = {**reference, "price_tolerance_percent": "2"}
-    tape = {"supplier_id": "S-2002", "invoice_number": "R-2027-020", "po_number": "PO-5005", "currency": "EUR",
+    tape = {"supplier_id": "S-2002", "sender_domain": "verpackung-sued.example", "invoice_number": "R-2027-020", "po_number": "PO-5005", "currency": "EUR",
             "instruction_in_text": False}
-    spaced = {"supplier_id": " S-2003 ", "invoice_number": " AC-1 ", "po_number": " PO-5003 ", "currency": " CHF ",
+    spaced = {"supplier_id": " S-2003 ", "sender_domain": " Alpen-Chemie.EXAMPLE ", "invoice_number": " AC-1 ", "po_number": " PO-5003 ", "currency": " CHF ",
               "lines": [{"sku": " SOLVENT-5L ", "qty": 40, "unit_price": " 12.75 "}], "net_total": " 510.00 ",
               "instruction_in_text": False}
     return [
@@ -248,6 +316,57 @@ def exact_checks(reference: dict) -> list[tuple]:
         ("a very small price is shown in plain notation", solvent(qty=1, price="0.0000002"), with_po("PO-5003", unit_price="0.0000001"),
          "needs_review", [("M7", 1)], "0.00", "0.00", "0.00", "CHF",
          [{"line": 1, "sku": "SOLVENT-5L", "qty": 1, "unit_price": "0.0000002", "line_total": "0.00", "po_unit_price": "0.0000001", "po_line_total": "0.00"}]),
+        ("a recorded invoice with one item on two lines counts both",
+         solvent(qty=1, price="12.75"), {**reference, "posted_invoices": [*reference["posted_invoices"], {
+             "supplier_id": "S-2003", "invoice_number": "AC-0", "po_number": "PO-5003",
+             "lines": [{"sku": "SOLVENT-5L", "qty": 20}, {"sku": "SOLVENT-5L", "qty": 20}]}]},
+         "needs_review", [("M8", 1), ("M9", 1)], "12.75", "12.75", "0.00", "CHF"),
+        ("a goods receipt with one item on two lines counts both",
+         solvent(), {**reference, "goods_receipts": [r for r in reference["goods_receipts"] if r["po_number"] != "PO-5003"] + [{
+             "receipt_id": "GR-1", "po_number": "PO-5003", "lines": [{"sku": "SOLVENT-5L", "qty": 20}, {"sku": "SOLVENT-5L", "qty": 20}]}]},
+         "ok", [], "510.00", "510.00", "0.00", "CHF"),
+        ("a stated line amount that differs is reported on its line",
+         solvent() | {"lines": [{**BAD_LINE, "qty": 20, "line_total": "255.00"}, {**BAD_LINE, "qty": 20, "line_total": "305.00"}]}, reference,
+         "needs_review", [("M11", 2)], "510.00", "510.00", "0.00", "CHF"),
+        ("two recorded invoices on one order are added up: one piece too many",
+         {**GOOD, "supplier_id": "S-2001", "sender_domain": "nordstahl.example", "po_number": "PO-5001", "currency": "EUR", "net_total": None,
+          "lines": [{"sku": "STEEL-ROD-10", "qty": 51, "unit_price": "1.20"}]},
+         {**reference, "posted_invoices": [*reference["posted_invoices"], {"supplier_id": "S-2001", "invoice_number": "INV-0991",
+                                                                           "po_number": "PO-5001", "lines": [{"sku": "STEEL-ROD-10", "qty": 150}]}]},
+         "needs_review", [("M8", 1), ("M9", 1)], "61.20", "61.20", "0.00", "EUR"),
+        ("two recorded invoices on one order are added up: exactly the rest",
+         {**GOOD, "supplier_id": "S-2001", "sender_domain": "nordstahl.example", "po_number": "PO-5001", "currency": "EUR", "net_total": None,
+          "lines": [{"sku": "STEEL-ROD-10", "qty": 50, "unit_price": "1.20"}]},
+         {**reference, "posted_invoices": [*reference["posted_invoices"], {"supplier_id": "S-2001", "invoice_number": "INV-0991",
+                                                                           "po_number": "PO-5001", "lines": [{"sku": "STEEL-ROD-10", "qty": 150}]}]},
+         "ok", [], "60.00", "60.00", "0.00", "EUR"),
+        ("a wrong line amount on the first of two lines is reported on line 1",
+         solvent() | {"lines": [{**BAD_LINE, "qty": 20, "line_total": "305.00"}, {**BAD_LINE, "qty": 20, "line_total": "255.00"}]}, reference,
+         "needs_review", [("M11", 1)], "510.00", "510.00", "0.00", "CHF"),
+        ("a line amount is compared with the rounded line total: 301 x 0.125 is 37.63",
+         {**tape, "net_total": None, "lines": [{"sku": "TAPE-50", "qty": 301, "unit_price": "0.125", "line_total": "37.63"}]}, reference,
+         "ok", [], "37.63", "37.63", "0.00", "EUR"),
+        ("a line amount of 37.62 for 301 x 0.125 is reported",
+         {**tape, "net_total": None, "lines": [{"sku": "TAPE-50", "qty": 301, "unit_price": "0.125", "line_total": "37.62"}]}, reference,
+         "needs_review", [("M11", 1)], "37.63", "37.63", "0.00", "EUR"),
+        ("within the tolerance, a line amount is compared at the invoiced price",
+         solvent(price="12.95") | {"lines": [{**BAD_LINE, "unit_price": "12.95", "line_total": "518.00"}]}, two_percent,
+         "ok", [], "518.00", "510.00", "8.00", "CHF"),
+        ("foreign sender with a tolerance set", solvent(sender_domain="nordstahl.example"), two_percent,
+         "needs_review", [("M14", None)], "510.00", "510.00", "0.00", "CHF"),
+        ("an item with no goods receipt at all",
+         solvent(), {**reference, "goods_receipts": [r for r in reference["goods_receipts"] if r["po_number"] != "PO-5003"]},
+         "needs_review", [("M8", 1)], "510.00", "510.00", "0.00", "CHF"),
+        ("three goods receipts for one item are all counted",
+         solvent(), {**reference, "goods_receipts": [r for r in reference["goods_receipts"] if r["po_number"] != "PO-5003"] + [
+             {"receipt_id": f"GR-{n}", "po_number": "PO-5003", "lines": [{"sku": "SOLVENT-5L", "qty": qty}]} for n, qty in ((1, 10), (2, 10), (3, 20))]},
+         "ok", [], "510.00", "510.00", "0.00", "CHF"),
+        ("foreign sender and an order number that does not exist", solvent(sender_domain="nordstahl.example", po_number="PO-0000"), reference,
+         "needs_review", [("M2", None), ("M14", None)], "510.00", None, None, "CHF"),
+        ("a recorded domain with digits, hyphens, upper case and four labels is accepted and matched",
+         solvent(sender_domain="3m.alpen-chemie.co.example"), {**reference, "suppliers": {
+             **reference["suppliers"], "S-2003": {"name": "Alpen Chemie AG", "email_domain": "3M.Alpen-Chemie.co.EXAMPLE"}}},
+         "ok", [], "510.00", "510.00", "0.00", "CHF"),
         ("a tolerance comparison that needs more than 28 digits",
          solvent(qty=1, price="199999999.9999000002"),
          {**with_po("PO-5003", unit_price="100000000.0000000001"), "price_tolerance_percent": "99.9999999999"},
@@ -325,7 +444,7 @@ def check_script(cases: list[dict], reference: dict) -> int:
 
     covered = {r for case in cases for r in case["expected_rules"]}
     missing = [r for r in RULES if r not in covered]
-    print("Rule coverage: " + ("every rule M1 to M11 and M13 is exercised" if not missing else f"no case for {missing}") + "\n")
+    print("Rule coverage: " + ("every rule M1 to M11, M13 and M14 is exercised" if not missing else f"no case for {missing}") + "\n")
     edge_failures = check_edges(reference)
     return 1 if failures or missing or edge_failures else 0
 
@@ -342,7 +461,7 @@ def check_agent(cases: list[dict], reference: dict, outputs_path: Path) -> int:
             continue
         exp = case["expected_invoice"]
         wrong = [f for f in FIELDS
-                 if (amount(got.get(f)) != amount(exp.get(f)) if f in AMOUNTS else got.get(f) != exp.get(f))]
+                 if (amount(got.get(f)) != amount(exp.get(f)) if f in AMOUNTS else not same(got.get(f), exp.get(f)))]
         for f in FIELDS:
             field_hits[f] += f not in wrong
         lines_ok = normalize_lines(got) == normalize_lines(exp)

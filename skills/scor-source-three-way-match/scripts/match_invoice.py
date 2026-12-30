@@ -22,6 +22,8 @@ CENT = Decimal("0.01")
 LIMIT = 1_000_000_000  # upper limit for quantities and amounts
 PLAIN_NUMBER = re.compile(r"[0-9]{1,10}(\.[0-9]{1,10})?")  # at most 10 digits before and 10 after the point
 PRECISION = 60  # enough digits for every product and sum of such numbers to be exact
+LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+DOMAIN = re.compile(rf"{LABEL}(\.{LABEL})+")  # an email domain in lower case: ASCII letters, digits, hyphens, dots
 
 
 def to_decimal(value) -> Decimal | None:
@@ -123,9 +125,18 @@ def load_reference(reference) -> dict:
     if tolerance > 100:
         fail("price_tolerance_percent is above 100")
 
-    suppliers = set()
-    for supplier_id in need_dict(reference.get("suppliers"), "suppliers"):
-        suppliers.add(need_id(supplier_id, "a supplier id"))
+    suppliers: dict[str, str] = {}  # supplier id -> the email domain its invoices come from, in lower case
+    domains: set[str] = set()
+    for supplier_id, supplier in need_dict(reference.get("suppliers"), "suppliers").items():
+        what = f"supplier {need_id(supplier_id, 'a supplier id')}"
+        domain = need_id(need_dict(supplier, what).get("email_domain"), f"the email domain of {what}")
+        if not domain.isascii() or not DOMAIN.fullmatch(domain.lower()):
+            fail(f"the email domain of {what} is not a plain domain name: {domain!r}")
+        domain = domain.lower()
+        if domain in domains:
+            fail(f"the email domain {domain} is recorded for more than one supplier")
+        domains.add(domain)
+        suppliers[supplier_id] = domain
 
     orders: dict[str, dict] = {}
     for po_number, po in need_dict(reference.get("purchase_orders"), "purchase_orders").items():
@@ -202,6 +213,16 @@ def _match(invoice: dict, reference: dict) -> dict:
         issue("M1", f"Unknown supplier: {invoice.get('supplier_id')!r}")
         supplier_id = None
 
+    # M14: the message came from the supplier's own email domain. Not checked when the
+    # supplier is unknown (M1). The recorded domain is not put in the message.
+    if supplier_id is not None:
+        sender = invoice.get("sender_domain")
+        sender = sender.strip(" ") if isinstance(sender, str) else None
+        if not sender:
+            issue("M14", f"No sender domain is given, so nothing confirms that the invoice comes from supplier {supplier_id}")
+        elif not sender.isascii() or sender.lower() != ref["suppliers"][supplier_id]:
+            issue("M14", f"The sender's domain {sender!r} is not the domain recorded for supplier {supplier_id}")
+
     # M2: the purchase order, and that it is this supplier's. One message for
     # both cases, so the result does not reveal another supplier's order number.
     po_number = text(invoice.get("po_number"))
@@ -266,6 +287,13 @@ def _match(invoice: dict, reference: dict) -> dict:
             continue
         line_total = cents(price * qty)
         invoice_total += line_total
+        # M11, per line: an amount the invoice states for the line must be the computed one.
+        if line.get("line_total") is not None:
+            stated_line = to_decimal(line.get("line_total"))
+            if stated_line is None:
+                issue("M11", f"Stated line amount is not a readable amount: {line.get('line_total')!r}", i)
+            elif stated_line != line_total:
+                issue("M11", f"Stated line amount {plain(stated_line)} differs from the computed {line_total}", i)
         entry = {"line": i, "sku": sku, "qty": qty, "unit_price": plain(price), "line_total": str(line_total),
                  "po_unit_price": None, "po_line_total": None}
         if po_price is not None:
