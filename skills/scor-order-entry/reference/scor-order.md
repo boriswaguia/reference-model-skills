@@ -1,6 +1,6 @@
 # Where this skill fits in SCOR
 
-SCOR is the Supply Chain Operations Reference Digital Standard (SCOR DS), published by ASCM (Association for Supply Chain Management).
+SCOR is the Supply Chain Operations Reference Digital Standard (SCOR DS), published by ASCM.
 
 This skill covers part of one process element of the **Order** process: **O2.2 Receive, Enter, and Validate Order**, for business customers. It turns a customer's request into a checked order record.
 

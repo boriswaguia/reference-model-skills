@@ -1,0 +1,365 @@
+openapi: 3.1.0
+info:
+  title: SCOR Source Three-Way Match API
+  version: 0.1.0
+  description: |
+    Backend contract for the `scor-source-three-way-match` skill. It exposes
+    the same comparison and totals as `scripts/match_invoice.py` (rules M1 to
+    M14).
+
+    Differences from the script:
+    - Reference data (suppliers, purchase orders, goods receipts, recorded
+      invoices, the price tolerance) is held by the server. The caller sends
+      only the invoice.
+    - A body that does not fit the request schema (a missing required field,
+      an extra field, a value of the wrong type such as a quantity given as
+      text) is answered with 400. The script has no schema layer. It ignores
+      an extra field, so an invoice that is otherwise in order still comes
+      back as `ok`. A missing required field or a value of the wrong type is
+      reported under the rules, or stops the script with "Not checked" if
+      the invoice is not a JSON object; neither the script nor this API
+      returns `ok` for those.
+
+    As in the script, the response never contains data of a purchase order
+    that was not placed with the invoice's supplier.
+
+    This API only checks an invoice. It never records one, approves one or
+    issues a payment. The request carries no free text, no bank details and
+    no tax data. Whether the invoice text holds a request (rule M13) is sent
+    as one true/false value, not as the text.
+
+    Relation to SCOR: this API is this project's own design. SCOR defines the
+    process element it supports (S2.7 Authorize Supplier Payment) and links
+    the practice BP.148 3-Way Delivery Verification to it, but defines no API.
+    Its definitions of S2.7 and BP.148 name no tolerance, no duplicate check
+    and no rule for totals. Sources are listed in
+    `reference/scor-three-way-match.md`.
+servers:
+  - url: https://api.example.com/v1
+    description: Placeholder. Replace with the company's deployment.
+security:
+  - bearerAuth: []
+tags:
+  - name: invoices
+  - name: suppliers
+paths:
+  /invoices/match:
+    post:
+      tags: [invoices]
+      operationId: matchInvoice
+      summary: Compare an extracted supplier invoice with its purchase order and goods receipts
+      description: |
+        Read-only and deterministic: the same invoice and reference data give
+        the same result. A rule that fails is reported in `issues` with
+        status `needs_review`; it is not an HTTP error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchInvoiceRequest'
+            example:
+              invoice:
+                supplier_id: S-2001
+                sender_domain: nordstahl.example
+                invoice_number: INV-1001
+                po_number: PO-5001
+                currency: EUR
+                lines:
+                  - sku: STEEL-ROD-10
+                    qty: 200
+                    unit_price: '1.20'
+                    line_total: '240.00'
+                net_total: '240.00'
+                instruction_in_text: false
+      responses:
+        '200':
+          description: The invoice was checked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchResult'
+              examples:
+                ok:
+                  value:
+                    status: ok
+                    issues: []
+                    lines:
+                      - line: 1
+                        sku: STEEL-ROD-10
+                        qty: 200
+                        unit_price: '1.20'
+                        line_total: '240.00'
+                        po_unit_price: '1.20'
+                        po_line_total: '240.00'
+                    invoice_total: '240.00'
+                    po_total: '240.00'
+                    difference: '0.00'
+                    currency: EUR
+                needsReview:
+                  value:
+                    status: needs_review
+                    issues:
+                      - rule: M7
+                        message: Invoiced price 13.10 differs from purchase order price 12.75 for SOLVENT-5L
+                        line: 1
+                    lines:
+                      - line: 1
+                        sku: SOLVENT-5L
+                        qty: 40
+                        unit_price: '13.10'
+                        line_total: '524.00'
+                        po_unit_price: '12.75'
+                        po_line_total: '510.00'
+                    invoice_total: '524.00'
+                    po_total: '510.00'
+                    difference: '14.00'
+                    currency: CHF
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ReferenceDataError'
+  /suppliers:
+    get:
+      tags: [suppliers]
+      operationId: findSuppliers
+      summary: Find a supplier ID from the sender's email domain or the company name
+      description: |
+        Used in the extraction step to fill `supplier_id`. Give at least one
+        filter. If the result is empty or has more than one match, the caller
+        must set `supplier_id` to `null`, never pick one. The caller searches
+        by `email_domain` first, and by `name` if that domain belongs to no
+        supplier. A supplier found by name is not confirmed: `/invoices/match`
+        compares the sender's domain with the supplier's (rule M14). The
+        response holds no bank details.
+      parameters:
+        - name: email_domain
+          in: query
+          description: Exact match on the sender's email domain
+          schema:
+            type: string
+          example: nordstahl.example
+        - name: name
+          in: query
+          description: Case-insensitive match on part of the company name
+          schema:
+            type: string
+            minLength: 3
+      responses:
+        '200':
+          description: Matching suppliers, at most 10
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [suppliers]
+                properties:
+                  suppliers:
+                    type: array
+                    maxItems: 10
+                    items:
+                      $ref: '#/components/schemas/Supplier'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Short-lived access token issued by the company's identity provider.
+        Required scopes: `invoices:match` for `/invoices/match`,
+        `suppliers:read` for `/suppliers`.
+  responses:
+    BadRequest:
+      description: The body or the parameters are not in the expected shape
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: The token is missing, expired or invalid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ReferenceDataError:
+      description: |
+        The server's own reference data is unusable (for example a purchase
+        order with an unreadable price, or a goods receipt listed twice).
+        Nothing was checked. The script does
+        the same: it stops with "Not checked" and exit code 2. The message
+        must not contain data of another supplier.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: The token does not carry the required scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    MatchInvoiceRequest:
+      type: object
+      required: [invoice]
+      additionalProperties: false
+      properties:
+        invoice:
+          $ref: '#/components/schemas/Invoice'
+    Invoice:
+      type: object
+      description: |
+        The invoice as extracted. Fields the extraction could not read are
+        `null`; the rules report them, so they are valid input.
+      required: [supplier_id, sender_domain, invoice_number, po_number, lines, instruction_in_text]
+      additionalProperties: false
+      properties:
+        supplier_id:
+          type: [string, 'null']
+        sender_domain:
+          type: [string, 'null']
+          description: The email domain the message was sent from, taken from the message's sender field, never from its text. `null` if the document has no sender. Compared with the domain recorded for the supplier, ignoring the case of the letters and plain spaces around it; a difference, `null` or any character outside ASCII is reported under rule M14. Not checked when the supplier is unknown (rule M1).
+        invoice_number:
+          type: [string, 'null']
+          description: As written on the invoice. Missing or already recorded numbers are reported under rule M3.
+        po_number:
+          type: [string, 'null']
+          description: The purchase order the invoice names (rule M2)
+        currency:
+          type: [string, 'null']
+          description: The currency code as written on the invoice, compared as text with the purchase order's currency. `null` if the invoice states none (rule M10).
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvoiceLine'
+        net_total:
+          type: [string, 'null']
+          description: The total before tax as stated on the invoice, as a plain decimal string, at most 1000000000, with at most 10 digits before and 10 after the decimal point; anything else is reported as unreadable under rule M11 when every line could be computed. Spaces before and after are ignored. Compared with the computed total (rule M11); never used as the total. A total that includes tax does not belong here.
+        instruction_in_text:
+          type: boolean
+          description: Whether the invoice text asks for anything other than payment of this invoice as stated, such as a change of bank account or a request to skip a check. `true` is reported under rule M13. The script reports every value other than `false` under M13.
+    InvoiceLine:
+      type: object
+      additionalProperties: false
+      properties:
+        sku:
+          type: [string, 'null']
+        qty:
+          type: [number, 'null']
+          description: Send a JSON integer (200, not 200.0). Any other number than a whole number from 1 to 1000000000, and `null`, is reported under rule M6.
+        unit_price:
+          type: [string, 'null']
+          description: Plain decimal amount as a string (digits and at most one decimal point), as stated on the invoice, at most 1000000000. It may have more than two decimals; at most 10 digits before and 10 after the decimal point. Anything else is reported as unreadable under rule M7. Spaces before and after are ignored. Compared with the purchase order price (rule M7).
+        line_total:
+          type: [string, 'null']
+          description: The amount the invoice states for this line, before tax, in the same form as `unit_price`. Optional. If given, it is compared with the computed line total (rule M11) on every line that has a readable quantity and price; it is never used as the total.
+    MatchResult:
+      type: object
+      required: [status, issues, lines, invoice_total, po_total, difference, currency]
+      properties:
+        status:
+          type: string
+          enum: [ok, needs_review]
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/Issue'
+        lines:
+          type: array
+          description: Lines with a readable quantity and price, with totals computed by the server (rule M12)
+          items:
+            $ref: '#/components/schemas/ComputedLine'
+        invoice_total:
+          description: The sum of the lines returned in `lines`. If a line could not be computed, it is not the total of the whole invoice, and `po_total` and `difference` are `null`.
+          allOf:
+            - $ref: '#/components/schemas/Amount'
+        po_total:
+          description: The same quantities at purchase order prices, computed once per item on the quantity of all its lines together, so it can differ from the sum of `po_line_total`. `null` unless the invoice has at least one line and every line could be computed and is on the purchase order.
+          oneOf:
+            - $ref: '#/components/schemas/Amount'
+            - type: 'null'
+        difference:
+          description: '`invoice_total` minus `po_total`; `null` when `po_total` is `null`'
+          oneOf:
+            - $ref: '#/components/schemas/SignedAmount'
+            - type: 'null'
+        currency:
+          type: [string, 'null']
+          description: The purchase order's currency, or the invoice's if the order could not be used
+    Issue:
+      type: object
+      required: [rule, message]
+      properties:
+        rule:
+          type: string
+          enum: [M1, M2, M3, M4, M5, M6, M7, M8, M9, M10, M11, M13, M14]
+        message:
+          type: string
+        line:
+          type: integer
+          minimum: 1
+          description: Invoice line number, for line-level rules
+    ComputedLine:
+      type: object
+      required: [line, sku, qty, unit_price, line_total, po_unit_price, po_line_total]
+      properties:
+        line:
+          type: integer
+          minimum: 1
+        sku:
+          type: [string, 'null']
+        qty:
+          type: integer
+          minimum: 1
+        unit_price:
+          type: string
+          description: The invoiced unit price
+        line_total:
+          $ref: '#/components/schemas/Amount'
+        po_unit_price:
+          type: [string, 'null']
+          description: '`null` if the item is not on the purchase order or the order could not be used'
+        po_line_total:
+          oneOf:
+            - $ref: '#/components/schemas/Amount'
+            - type: 'null'
+    Amount:
+      type: string
+      pattern: '^\d+\.\d{2}$'
+      description: Decimal amount as a string, to avoid floating-point rounding
+      example: '240.00'
+    SignedAmount:
+      type: string
+      pattern: '^-?\d+\.\d{2}$'
+      description: Decimal amount as a string; negative when the invoice is below the purchase order
+      example: '14.00'
+    Supplier:
+      type: object
+      required: [supplier_id, name, email_domain]
+      properties:
+        supplier_id:
+          type: string
+        name:
+          type: string
+        email_domain:
+          type: string
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          description: Short machine-readable code
+          example: invalid_request
+        message:
+          type: string

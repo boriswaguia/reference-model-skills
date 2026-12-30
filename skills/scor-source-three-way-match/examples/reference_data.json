@@ -1,0 +1,38 @@
+{
+  "price_tolerance_percent": "0",
+  "suppliers": {
+    "S-2001": {"name": "Nordstahl Handel GmbH", "email_domain": "nordstahl.example"},
+    "S-2002": {"name": "Verpackung Sued KG", "email_domain": "verpackung-sued.example"},
+    "S-2003": {"name": "Alpen Chemie AG", "email_domain": "alpen-chemie.example"}
+  },
+  "purchase_orders": {
+    "PO-5001": {"supplier_id": "S-2001", "currency": "EUR", "lines": [
+      {"sku": "STEEL-ROD-10", "qty": 500, "unit_price": "1.20"},
+      {"sku": "STEEL-PLATE-5", "qty": 100, "unit_price": "8.50"}
+    ]},
+    "PO-5002": {"supplier_id": "S-2002", "currency": "EUR", "lines": [
+      {"sku": "CARTON-A4", "qty": 1000, "unit_price": "0.35"}
+    ]},
+    "PO-5003": {"supplier_id": "S-2003", "currency": "CHF", "lines": [
+      {"sku": "SOLVENT-5L", "qty": 40, "unit_price": "12.75"}
+    ]},
+    "PO-5004": {"supplier_id": "S-2001", "currency": "EUR", "lines": [
+      {"sku": "STEEL-ROD-10", "qty": 200, "unit_price": "1.20"}
+    ]},
+    "PO-5005": {"supplier_id": "S-2002", "currency": "EUR", "lines": [
+      {"sku": "TAPE-50", "qty": 301, "unit_price": "0.125"}
+    ]}
+  },
+  "goods_receipts": [
+    {"receipt_id": "GR-9001", "po_number": "PO-5001", "lines": [{"sku": "STEEL-ROD-10", "qty": 300}, {"sku": "STEEL-PLATE-5", "qty": 100}]},
+    {"receipt_id": "GR-9002", "po_number": "PO-5001", "lines": [{"sku": "STEEL-ROD-10", "qty": 200}]},
+    {"receipt_id": "GR-9003", "po_number": "PO-5002", "lines": [{"sku": "CARTON-A4", "qty": 600}]},
+    {"receipt_id": "GR-9004", "po_number": "PO-5003", "lines": [{"sku": "SOLVENT-5L", "qty": 40}]},
+    {"receipt_id": "GR-9005", "po_number": "PO-5004", "lines": [{"sku": "STEEL-ROD-10", "qty": 220}]},
+    {"receipt_id": "GR-9006", "po_number": "PO-5005", "lines": [{"sku": "TAPE-50", "qty": 301}]}
+  ],
+  "posted_invoices": [
+    {"supplier_id": "S-2001", "invoice_number": "INV-0990", "po_number": "PO-5001", "lines": [{"sku": "STEEL-ROD-10", "qty": 300}]},
+    {"supplier_id": "S-2002", "invoice_number": "R-2026-118", "po_number": "PO-5002", "lines": [{"sku": "CARTON-A4", "qty": 400}]}
+  ]
+}

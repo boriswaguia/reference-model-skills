@@ -27,8 +27,9 @@ This repo holds the skills. Agents that use them come later, demonstrated on rea
 |---|---|---|---|
 | [scor-order-entry](skills/scor-order-entry) | SCOR 14.0: O2.2 Receive, Enter, and Validate Order | Turns a customer order email into a checked sales order | O1–O9 |
 | [bian-customer-case](skills/bian-customer-case) | BIAN 14.0: Customer Case | Triages a bank customer complaint: category, escalation, legal deadline | C1–C7 |
+| [scor-source-three-way-match](skills/scor-source-three-way-match) | SCOR 14.0: S2.7 Authorize Supplier Payment, with practice BP.148 3-Way Delivery Verification | Matches a supplier invoice against the purchase order and the goods receipts | M1–M14 |
 
-Coming next, one a week: three-way match (SCOR Source), payment order repair (BIAN), returns triage (SCOR Return), shipping delays (SCOR Fulfill), and more. See [STATUS.md](STATUS.md).
+Coming next, one a week: payment order repair (BIAN), returns triage (SCOR Return), shipping delays (SCOR Fulfill), and more. See [STATUS.md](STATUS.md).
 
 ## Try it
 
@@ -39,15 +40,18 @@ Run the script checks (Python 3.10+, standard library only):
 ```
 python skills/scor-order-entry/evals/run_evals.py --check-validator
 python skills/bian-customer-case/evals/run_evals.py --check-script
+python skills/scor-source-three-way-match/evals/run_evals.py --check-script
+python skills/scor-source-three-way-match/evals/run_properties.py
 ```
 
-To score an agent, save its extractions as JSONL (`{"id": ..., "order": {...}}` or `{"id": ..., "case": {...}}`) and run the same script with `--outputs your_file.jsonl`.
+To score an agent, save its extractions as JSONL (`{"id": ..., "order": {...}}`, `{"id": ..., "case": {...}}` or `{"id": ..., "invoice": {...}}`) and run the same script with `--outputs your_file.jsonl`.
 
 ## Status and caveats
 
 - Early work, built in public: one skill at a time.
 - Claims about a reference model are meant to be traceable: each skill's `reference/` file lists the official source, the version (BIAN 14.0, SCOR 14.0) and the date it was checked, says which claims were tested by a program against the source and which were only read once, and marks what could not be verified. This repo uses names, codes and short quotes; it does not copy BIAN or ASCM material.
-- The reference models define processes, service domains and metrics. The rules in each skill (O1–O9, C1–C7) and the APIs in `spec/` are this project's own design.
+- The reference models define processes, service domains and metrics. The rules in each skill (O1–O9, C1–C7, M1–M14) and the APIs in `spec/` are this project's own design.
+- The three-way match compares net amounts only. It checks no tax, no payment terms and no bank details, and it never approves a payment; the full list is in that skill's `reference/` file.
 - Legal deadlines (PSD2, GDPR) are quoted with their sources in the BIAN skill's `reference/` file, together with the known gaps between the legal texts and what the script computes. Check them against current law and your own policy before any production use.
 - Sample data is fictional.
 
