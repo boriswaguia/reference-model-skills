@@ -22,6 +22,7 @@ Read this first at the start of every session; update it at the end.
 - Skills first, then agents. Skills hold the know-how; agents prove it on real data.
 - The LLM reads and writes; code calculates. Every rule has an ID. Every skill has evals.
 - Everything is checkable and traceable. Every claim about a reference model or a law names its official source, version and check date. Nothing is written from memory; what could not be verified is marked unverified. Rules the project invents are labelled as its own.
+- Layered review: the author agent checks its work, the owner reads the change, and a fresh reviewer that did not build it reviews it before merge. Every confirmed finding becomes an eval case or a rule. See `docs/layered-review.md`, which also holds a proposal not tried yet: properties written as rules before the script.
 - Public repo: no employer, client or personal data. Fictional sample data only. Don't copy BIAN or ASCM material.
 
 ## Next
