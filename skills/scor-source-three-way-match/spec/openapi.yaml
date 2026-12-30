@@ -284,7 +284,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/Amount'
         po_total:
-          description: The same quantities at purchase order prices, computed once per item on the quantity of all its lines together, so it can differ from the sum of `po_line_total`. `null` unless every line could be computed and is on the purchase order.
+          description: The same quantities at purchase order prices, computed once per item on the quantity of all its lines together, so it can differ from the sum of `po_line_total`. `null` unless the invoice has at least one line and every line could be computed and is on the purchase order.
           oneOf:
             - $ref: '#/components/schemas/Amount'
             - type: 'null'

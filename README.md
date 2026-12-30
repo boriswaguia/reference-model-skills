@@ -41,6 +41,7 @@ Run the script checks (Python 3.10+, standard library only):
 python skills/scor-order-entry/evals/run_evals.py --check-validator
 python skills/bian-customer-case/evals/run_evals.py --check-script
 python skills/scor-source-three-way-match/evals/run_evals.py --check-script
+python skills/scor-source-three-way-match/evals/run_properties.py
 ```
 
 To score an agent, save its extractions as JSONL (`{"id": ..., "order": {...}}`, `{"id": ..., "case": {...}}` or `{"id": ..., "invoice": {...}}`) and run the same script with `--outputs your_file.jsonl`.
