@@ -1,6 +1,6 @@
 # Layered review and property-first rules
 
-Written 2026-12-30. How work in this repository is checked, and a way of working to try next. The first part describes what already happened here; the second part is a proposal that has not been tried yet.
+Written 2026-12-30. How work in this repository is checked, and a way of working to try next. The first part describes what already happened here; the second part is a proposal, tried once so far (see the end of that part).
 
 ## Layered review
 
@@ -38,7 +38,7 @@ A review only reduces errors over time if every confirmed finding becomes a perm
 
 Review and generated tests complement each other. A reader found the missing bank-account rule; no generated input could have. A generator would have found the rounding gap without anyone thinking of it.
 
-## Proposal: properties written as rules first (not tried yet)
+## Proposal: properties written as rules first (tried once)
 
 Before the script for a new skill is written:
 
@@ -52,6 +52,17 @@ Points to watch:
 - A property that restates the implementation proves nothing. Each one should be checkable without looking at the code.
 - Not every rule has a property. "Report a bank-account change" is a rule about reading, and it still needs a reader and an eval case.
 - That agents write better properties than people is an assumption to test, not a known fact. One way: let an agent and a person each write properties for the same skill, then compare how many seeded bugs each set catches.
+
+### First try: three-way match, 2026-12-30
+
+Not as proposed: the script already existed, and the owner had not approved the properties when they were run.
+
+- An agent that could not open the script or its tests proposed 28 properties. A second agent wrote the generated tests; it read the first 60 lines of the script, more than it was allowed.
+- First run: 24 of 28 passed. The four failures were properties that said more than `SKILL.md` does. The author of the script narrowed them; a later independent review found the narrowing justified. No wrong result of the script was found.
+- The same review found that the properties noticed 35 of 45 deliberate changes to the script and the eval cases 39. One miss mattered: no property said that an invoice without lines is never `ok`; the eval cases did. It became property P29.
+- The review that covered the whole repository also found two defects in the oldest skill, `scor-order-entry`, which had no generated tests: a stated price that rounds to the catalog price passed (0.115 against 0.12), and stock was checked per line instead of per item.
+
+Details of the property work are in `skills/scor-source-three-way-match/evals/properties.md`.
 
 ## Checking that this works
 

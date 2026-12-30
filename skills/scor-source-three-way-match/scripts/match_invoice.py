@@ -4,7 +4,7 @@ Deterministic: same input, same output. Standard library only.
 Money is handled as Decimal and returned as strings, never as floats.
 
 Usage:
-    python match_invoice.py invoice.json --reference reference_data.json
+    python match_invoice.py invoice.json --reference ../examples/reference_data.json
 
 Exit code 0: the invoice was checked (status `ok` or `needs_review`).
 Exit code 2: the input or the reference data could not be used; nothing was checked.

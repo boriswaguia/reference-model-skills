@@ -49,7 +49,7 @@ If neither is available, stop and say so. Do not do the comparison or compute th
 2. **Match** by calling `match_invoice` with the invoice, or by running:
 
    ```
-   python scripts/match_invoice.py invoice.json --reference reference_data.json
+   python scripts/match_invoice.py invoice.json --reference examples/reference_data.json
    ```
 
    If the script stops with "Not checked" (exit code 2), the invoice or the reference data could not be used: report the message and stop. Otherwise both ways return the same JSON result: `status` (`ok` or `needs_review`), the issues found (with rule IDs), the computed invoice total, the total of the same quantities at purchase order prices, and the difference. The invoice total is the sum of the lines the script could compute, listed in `lines`. If a line has no readable quantity or price, it is left out, and the total is then not the total of the whole invoice: do not present it as one.

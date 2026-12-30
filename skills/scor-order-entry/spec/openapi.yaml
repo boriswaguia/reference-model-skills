@@ -200,7 +200,7 @@ components:
           type: [string, 'null']
         qty:
           type: [number, 'null']
-          description: Send a JSON integer (200, not 200.0). Anything other than a whole number above 0 is reported under rule O4.
+          description: Send a JSON integer (200, not 200.0). Anything other than a whole number from 1 to 1000000000 is reported under rule O4.
         unit_price:
           type: [number, 'null']
           description: Only when the customer states a price. Compared with the catalog price (rule O5); never used for totals.

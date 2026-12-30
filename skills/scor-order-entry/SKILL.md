@@ -40,10 +40,10 @@ If neither is available, stop and say so. Do not run the checks or compute the t
 2. **Validate** by calling `validate_order` with the order, or by running:
 
    ```
-   python scripts/validate_order.py order.json --reference reference_data.json --today YYYY-MM-DD
+   python scripts/validate_order.py order.json --reference examples/reference_data.json --today YYYY-MM-DD
    ```
 
-   Both return the same JSON result: `status` (`ok` or `needs_review`), the issues found (with rule IDs), and the computed totals.
+   Both return the same JSON result: `status` (`ok` or `needs_review`), the issues found (with rule IDs), and the computed totals. If the script prints "Not checked" instead, the reference data or the date is unusable (for example a catalog price with more than two decimals): report that and stop.
 
 3. **Act on the result.**
    - `ok`: present the order and the computed total for confirmation, or create it if your tools and permissions allow.
@@ -62,9 +62,9 @@ If neither is available, stop and say so. Do not run the checks or compute the t
 | O1 | The customer exists in the reference data |
 | O2 | The order has at least one line |
 | O3 | Every SKU exists in the catalog |
-| O4 | Every quantity is a whole number greater than 0 |
-| O5 | A price stated by the customer equals the catalog price |
-| O6 | Stock covers every line (otherwise partial delivery needs approval) |
+| O4 | Every quantity is a whole number from 1 to 1,000,000,000 |
+| O5 | A price stated by the customer equals the catalog price exactly; it is compared as written, without rounding |
+| O6 | Stock covers the quantity of every item, counted over all its lines (otherwise partial delivery needs approval) |
 | O7 | If the order states a currency, it equals the customer's currency |
 | O8 | If a requested date is given, it is a valid date and not in the past |
 
