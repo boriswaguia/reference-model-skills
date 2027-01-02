@@ -1,11 +1,13 @@
 """Property test runner for the three-way match script (scor-source-three-way-match).
 
-Checks the properties P1 to P28 on generated reference data and invoices. The
+Checks the properties P1 to P29 on generated reference data and invoices. The
 properties are specified in `properties.md` next to this file; each function
-`p01_...` to `p28_...` below carries the sentence of its property as docstring.
+`p01_...` to `p29_...` below carries the sentence of its property as docstring.
 The expected behaviour (the oracle) is taken from `properties.md`, `SKILL.md`,
-the reference file and the API contract, not from the script: amounts are
-recomputed here with exact fractions and this file's own half-up rounding.
+the reference file and the API contract: amounts are recomputed here with
+exact fractions and this file's own half-up rounding. One exception: the
+pattern for a plain number and the limit of 1,000,000,000 were written after
+the first 60 lines of the script had been read, and are the same as there.
 
 Run:
     python run_properties.py                      all properties, 300 trials each
@@ -15,7 +17,7 @@ Run:
 
 Output: one line per property (`PASS P07 (300 trials)` or
 `FAIL P07: <n> counterexamples`, followed by the first counterexample, made
-smaller where that is cheap), then `Properties: <passed>/28 pass`.
+smaller where that is cheap), then `Properties: <passed>/29 pass`.
 Exit code 0 only if all properties pass.
 
 Python 3, standard library only. No floats are used for money.
@@ -2497,6 +2499,29 @@ def p28_clean_invoice_is_ok(rng, trials):
     return out
 
 
+def p29_no_lines_is_never_ok(rng, trials):
+    """P29: An invoice whose `lines` is missing, empty or not a list is never `ok`: M4 fires, whatever else the invoice holds."""
+    out = []
+
+    def make(value):
+        def check(inv, ref):
+            if not isinstance(inv, dict):
+                return SKIP
+            result = need(with_field(inv, "lines", value), ref)
+            if result["status"] == "ok" or "M4" not in rule_set(result):
+                shown = "removed" if value is MISSING else repr(value)
+                return (f"no M4 for an invoice without lines (lines {shown})",
+                        f"status {result['status']}, rules {sorted(rule_set(result))}", {"result": result})
+            return None
+        return check
+
+    values = [[], MISSING, None, "", "2 x TAPE-5", 0, 3, False, True, {}, {"sku": "TAPE-5", "qty": 1}]
+    for trial in range(trials):
+        ref, inv = gen_case(rng, wild=0.4)
+        collect(out, make(values[trial % len(values)]), inv, ref)
+    return out
+
+
 PROPERTIES = [
     p01_ok_never_costs_more_than_the_order_allows, p02_splitting_a_line,
     p03_ok_never_bills_more_than_received_or_ordered, p04_recorded_and_matched_again,
@@ -2507,6 +2532,7 @@ PROPERTIES = [
     p19_unusable_reference_data, p20_any_json_and_removed_fields, p21_instruction_in_text,
     p22_sender_domain, p23_rules_that_cannot_be_checked, p24_currency, p25_appending_a_line,
     p26_unknown_fields, p27_same_input_same_output, p28_clean_invoice_is_ok,
+    p29_no_lines_is_never_ok,
 ]
 
 
@@ -2642,7 +2668,7 @@ def parse_only(text):
 
 
 def cli(argv=None):
-    parser = argparse.ArgumentParser(description="Check the properties P1 to P28 of properties.md "
+    parser = argparse.ArgumentParser(description="Check the properties P1 to P29 of properties.md "
                                                  "against scripts/match_invoice.py.")
     parser.add_argument("--seed", type=int, default=20261230, help="seed of the generators (default 20261230)")
     parser.add_argument("--trials", type=int, default=300, help="generated trials per property (default 300)")

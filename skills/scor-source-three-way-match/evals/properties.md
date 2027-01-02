@@ -2,7 +2,7 @@
 
 A property is a statement that must hold for every input of a stated kind. `run_properties.py` checks each one on generated invoices and reference data. The rules M1 to M14 are in `SKILL.md`; these properties say what the rules must add up to.
 
-**Status:** P1 to P28 were proposed on 2026-12-30 by an agent that was given `SKILL.md`, the reference file, the sample data and the API contract, and not the script or its tests. The repository owner has not approved them yet. They were written after the script, not before it as `docs/layered-review.md` proposes, because the script already existed. Like the rules, they are this project's own design; SCOR states none of them.
+**Status:** P1 to P28 were proposed on 2026-12-30 by an agent that was given `SKILL.md`, the reference file, the sample data and the API contract, and not the script or its tests. P29 was added the same day after a review. The agent that wrote `run_properties.py` read the first 60 lines of the script, so the runner's pattern for a plain number and its limit of 1,000,000,000 are the script's own. The repository owner has not approved them yet. They were written after the script, not before it as `docs/layered-review.md` proposes, because the script already existed. Like the rules, they are this project's own design; SCOR states none of them.
 
 Terms: "the stop" means the script refuses to give a result (`match()` raises `ValueError`; the command line prints "Not checked" and exits with code 2). "Rule set" means the set of rule IDs in `issues`. Amounts are recomputed by the checker with exact fractions and its own half-up rounding.
 
@@ -38,6 +38,7 @@ Terms: "the stop" means the script refuses to give a result (`match()` raises `V
 | P26 | Fields the invoice shape does not know, on the invoice or on a line, change nothing in the result | none |
 | P27 | The same input gives the same output; the invoice and the reference data are not modified, also when the script stops; earlier calls do not change later ones | none |
 | P28 | An invoice built from the reference data so that no rule is broken returns `ok`, with a difference of "0.00" when its prices are the order prices; when an item with a price of more than two decimals is on several lines, the difference can be below "0.00" by rounding, never above | all |
+| P29 | An invoice whose `lines` is missing, empty or not a list is never `ok`: M4 fires, whatever else the invoice holds | M4 |
 
 ## Changed after the first run
 
@@ -58,7 +59,21 @@ The first run failed four properties. None was a wrong result of the script; eac
 - Two generators were then added (one item on many one-unit lines, each at its own price just under the limit; two more kinds of unusable reference data). The properties now notice 42 of 43.
 - Still missed: the 28-digit arithmetic. No generated amount is long enough to need more digits. The eval cases in `run_evals.py` catch it; they noticed all 43.
 
-This is one run with one seed, made by the author of the script.
+This is one run with one seed, made by the author of the script, so the figures say little about changes the author did not think of.
+
+An independent reviewer then made 45 changes of other kinds (2026-12-30, after the merge). The properties noticed 35, the eval cases 39; two were noticed by neither.
+
+- Missed by the properties: a small slack in the tolerance comparison; the amount limit taken as exclusive; an empty `lines` list without M4 (now P29); reference ids with spaces around them; an empty stated line amount ignored; duplicate JSON keys; a recorded domain not lower-cased; an order or receipt with no lines; an order without currency; the 28-digit arithmetic.
+- Missed by the eval cases: a `+` sign accepted in amounts; reference ids with spaces around them; an M2 message that names the other supplier; the invoice object modified; an order or receipt with no lines; M8 reported on the first line over the limit only.
+- Of these, only the empty `lines` list has become a property so far. The others are open.
+
+## Where a property says less than it seems
+
+- P8 holds for prices of at most two decimals only. No property states the tolerance limit for finer prices.
+- P19 does not define "unusable". The runner tries 27 kinds; reference ids with spaces around them, empty line lists and an order without currency are not among them.
+- P2's clause "the total stays within P1" is not checked in P2; it rests on P1.
+- P11, P21, P22 and the last clause of P16 repeat notes from `SKILL.md`. They are checkable, but they are the rule again, not a consequence of it.
+- Around amounts and identifiers the runner generates only plain spaces (around the sender domain also a tab, a newline and a no-break space). The script also accepts tabs and other white space around amounts and identifiers (not around the sender domain), which no property covers.
 
 ## Documented exceptions the properties allow
 
