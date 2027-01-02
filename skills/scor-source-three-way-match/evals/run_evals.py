@@ -491,6 +491,8 @@ def main() -> int:
     group.add_argument("--check-script", action="store_true")
     group.add_argument("--outputs", type=Path)
     args = parser.parse_args()
+    # Some labels hold characters that a Windows code page cannot print (piped output).
+    sys.stdout.reconfigure(errors="backslashreplace")
 
     cases = load_jsonl(CASES)
     reference = json.loads(REFERENCE.read_text(encoding="utf-8"))
